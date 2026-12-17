@@ -43,8 +43,55 @@ Run these from the repository root (not from `backend/`):
 ### 2. Extension
 
 1. Open `chrome://extensions`, enable **Developer mode**.
-2. Click **Load unpacked** and select the `extension/` folder (not the repo root).
+2. Click **Load unpacked** and select the `extension/` folder (not the repo root). The manifest `key` pins the extension ID to `ckldmdnnfjdpaedipbnddjkgecjlihdn` on every machine.
 3. Pin the extension if you like. Open a YouTube video and click the icon: the popup footer shows backend status (click it to re-check).
+
+## Security (Stage 1: extension least privilege)
+
+### Permissions audit (`extension/manifest.json`)
+
+| Permission / host permission | Why it is needed |
+| --- | --- |
+| `storage` | Saves popup settings in `chrome.storage.sync`, per-video sync offset / learned model in `chrome.storage.local`. |
+| `scripting` | Lets the service worker read the YouTube player response from the active tab's main world with `chrome.scripting.executeScript` (`background.js` `playerResponse`). |
+| `https://www.youtube.com/*` | Injects the content scripts on YouTube pages, reads the player response and fetches YouTube's `/api/timedtext` caption tracks with the user's cookies. |
+| `http://127.0.0.1:8000/*` | Lets the service worker call the local backend only (`/health`, `/config`, `/translate-cues`, generation endpoints, cache). |
+
+There is no `<all_urls>`, no `tabs`/`cookies`/`webRequest` permission, no optional host permission and no `localhost` alias (the unused `http://localhost:8000/*` host permission was removed).
+
+### CSP and bundled assets
+
+`extension/manifest.json` sets `content_security_policy.extension_pages` to:
+
+```text
+default-src 'self'; script-src 'self'; object-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self' http://127.0.0.1:8000 https://www.youtube.com; base-uri 'none'; form-action 'none'
+```
+
+- Remote code, `eval`, `new Function`, inline `<script>`, inline event handlers, inline styles and remote scripts/styles are not allowed in extension pages (popup/background).
+- `popup.html` loads only bundled local scripts (`subtitle-controls.js`, `popup-i18n.js`, `error-handling.js`, `popup.js`) and `popup.css`. The **Vazirmatn** font is bundled in `extension/fonts/` (SIL OFL, `OFL.txt`); there are no CDN or remote font/library requests.
+- `connect-src` allows extension-origin resources (`'self'`), the local backend `http://127.0.0.1:8000` and YouTube (`https://www.youtube.com`).
+
+### Network allowlist and scanner
+
+- `extension/url-policy.js` is the single allowlist shared by `background.js` and the tests:
+  - Backend requests: exact origin `http://127.0.0.1:8000` (no other host/port/scheme/credentials); API paths must start with a single `/`, contain no backslash, newline or dot segments, and are limited to `GET`/`POST` in `background.js`.
+  - Caption requests: HTTPS YouTube (`youtube.com` or a subdomain), path `/api/timedtext` or `/api/timedtext/...`, port 443 only and no embedded credentials. The background checks this allowlist before every `fetchCaptionTrack` fetch.
+- `extension/caption-hook.js` only wraps the YouTube page's own `fetch`/`XMLHttpRequest` to observe `/api/timedtext` responses and forwards the original player requests; it does not introduce new network targets.
+- Run the static audit from the repository root:
+  ```powershell
+  node scripts/check-extension-hosts.js
+  ```
+  It scans runtime JS/HTML/CSS and `manifest.json` for `fetch`/`XMLHttpRequest.open`/`WebSocket`/`EventSource`/`sendBeacon`/`Request`/`importScripts` targets, URL literals, manifest host patterns, inline scripts/handlers and remote scripts, and fails (exit code 1) on any host other than `127.0.0.1:<port>` and the YouTube `/api/timedtext` endpoint. Expected output: `Extension network audit OK: ... all allowlisted.`
+
+### Stable unpacked extension ID (`key`)
+
+- `manifest.json` contains a fixed `"key"`: the base64 DER-encoded SubjectPublicKeyInfo (SPKI) of an RSA-2048 public key. Chrome derives the extension ID from the SHA-256 of the decoded key (first 16 bytes, each nibble mapped `0-9a-f` → `a-p`).
+- Current stable ID: `ckldmdnnfjdpaedipbnddjkgecjlihdn`. Loading `extension/` unpacked on any machine now gets this same ID, which a future backend CORS allowlist can pin.
+- Generation: the key pair was generated once in memory and only the public key was copied into `manifest.json`; the private key was discarded and is **not** stored in this repository (no `.pem`/`.key` files). To generate a fresh replacement, run this from the repo root and paste the printed base64 into `"key"` (never save the private key in the repo):
+  ```powershell
+  node -e "const {generateKeyPairSync}=require('crypto');const {publicKey}=generateKeyPairSync('rsa',{modulusLength:2048});console.log(publicKey.export({type:'spki',format:'der'}).toString('base64'));"
+  ```
+  The private key is not needed to keep an unpacked extension ID stable; it would only be needed if you later sign a `.crx` package (store that private key outside the repository).
 
 ## Using it
 
@@ -151,7 +198,7 @@ cd ..\extension
 node --test
 ```
 
-The backend suite covers cue parsing, translation batching/validation/retries/cache (including source-text mismatch), provider error mapping, ffmpeg chunking, fallback orchestration, API endpoints, and Stage 2B behaviour: shared catalogue/aliases, retry backoff and `Retry-After`, cache write degradation warnings, resilient translation fallback (smaller batches/per-cue/original text), transcription-empty mapping, long-video confirmation, and resumable STT chunk reuse (no network calls). Stage 3 tests cover read-only neighbour context, glossary parsing/prompt injection, Persian two-line splitting and non-overlapping timing adjustment, cache version invalidation, and clearing one video's translation cache (including the `DELETE /cache/translations/{video_id}` endpoint). The Node suite covers the extension's shared JSON3 / XML / VTT cue parsers, Stage 3 auto-caption cleanup (rolling json3/srv3 samples, overlap/prefix dedupe, noise stripping, punctuation/pause/size sentence merging, overlong splitting), native-caption conflict helpers, player layout helpers, and the shared error catalogue, Persian/English localization, retry/backoff decisions, playability classification, recovery buttons, diagnostics redaction and formatting. Stage 4 adds tests for subtitle settings/style normalization (font size, color, opacity, outline, bold, position), bilingual line limits (original 1 line with ellipsis + max 4 total), sync-offset clamping/stepping/lookup/formatting, shortcut matching (Alt-only, watch-page, editable-target and composition guards), draggable placement/drag math with control-lift bounds, the English/Persian popup dictionaries (matching keys, placeholders, RTL, browser-language default), and that every `data-i18n` key used by `popup.html` exists in both languages. Stage 5 adds tests for `classifyHealth` (ready / missing API key / missing models), the onboarding `command` and friendly-state UI strings in both catalogue and fallback, the popup **Setup needed** card markup and its English/Persian keys (copy `.env.example`, `GAPGPT_API_KEY`, restart), the exact start command in the root scripts, port-8000 in-use detection in `start.bat`, and the `start.bat`/`start.sh`/`stop.bat`/`stop.sh` presence and commands. Stage 6 adds `performance.test.js`: render-loop gating and render-key dedupe, seek-prioritised batch selection, request-key stability and in-flight deduplication, cache key/selection/LRU eviction/merge rules, IndexedDB cache put/get/touch/evict/clear through a fake IDB, per-navigation cleanup-bag teardown over 25 simulated navigations, manifest/script loading order, popup Clear-cache wiring and its English/Persian strings, and README Stage 6 documentation.
+The backend suite covers cue parsing, translation batching/validation/retries/cache (including source-text mismatch), provider error mapping, ffmpeg chunking, fallback orchestration, API endpoints, and Stage 2B behaviour: shared catalogue/aliases, retry backoff and `Retry-After`, cache write degradation warnings, resilient translation fallback (smaller batches/per-cue/original text), transcription-empty mapping, long-video confirmation, and resumable STT chunk reuse (no network calls). Stage 3 tests cover read-only neighbour context, glossary parsing/prompt injection, Persian two-line splitting and non-overlapping timing adjustment, cache version invalidation, and clearing one video's translation cache (including the `DELETE /cache/translations/{video_id}` endpoint). The Node suite covers the extension's shared JSON3 / XML / VTT cue parsers, Stage 3 auto-caption cleanup (rolling json3/srv3 samples, overlap/prefix dedupe, noise stripping, punctuation/pause/size sentence merging, overlong splitting), native-caption conflict helpers, player layout helpers, and the shared error catalogue, Persian/English localization, retry/backoff decisions, playability classification, recovery buttons, diagnostics redaction and formatting. Stage 4 adds tests for subtitle settings/style normalization (font size, color, opacity, outline, bold, position), bilingual line limits (original 1 line with ellipsis + max 4 total), sync-offset clamping/stepping/lookup/formatting, shortcut matching (Alt-only, watch-page, editable-target and composition guards), draggable placement/drag math with control-lift bounds, the English/Persian popup dictionaries (matching keys, placeholders, RTL, browser-language default), and that every `data-i18n` key used by `popup.html` exists in both languages. Stage 5 adds tests for `classifyHealth` (ready / missing API key / missing models), the onboarding `command` and friendly-state UI strings in both catalogue and fallback, the popup **Setup needed** card markup and its English/Persian keys (copy `.env.example`, `GAPGPT_API_KEY`, restart), the exact start command in the root scripts, port-8000 in-use detection in `start.bat`, and the `start.bat`/`start.sh`/`stop.bat`/`stop.sh` presence and commands. Stage 6 adds `performance.test.js`: render-loop gating and render-key dedupe, seek-prioritised batch selection, request-key stability and in-flight deduplication, cache key/selection/LRU eviction/merge rules, IndexedDB cache put/get/touch/evict/clear through a fake IDB, per-navigation cleanup-bag teardown over 25 simulated navigations, manifest/script loading order, popup Clear-cache wiring and its English/Persian strings, and README Stage 6 documentation. Stage 1 security adds `security.test.js` and `scripts/check-extension-hosts.js`: manifest permission/host audit, fixed RSA-2048 key/SPKI validation and derived extension ID, strict CSP and popup inline/remote-asset audit, `url-policy.js` allow/deny matrices for backend paths/URLs and timedtext URLs, background guard checks in a VM (rejected targets never call `fetch`), network scanner source/HTML/manifest cases, and scanner CLI success.
 
 ## Known limits
 

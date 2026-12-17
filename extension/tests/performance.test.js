@@ -641,7 +641,7 @@ test("manifest and service worker load Stage 6 modules in order", () => {
   assert.ok(js.indexOf("performance.js") < js.indexOf("content.js"));
   assert.ok(js.indexOf("translation-cache.js") < js.indexOf("content.js"));
   const background = fs.readFileSync(path.join(ROOT, "background.js"), "utf8");
-  assert.match(background, /importScripts\("error-handling\.js", "performance\.js", "translation-cache\.js"\)/);
+  assert.match(background, /importScripts\("url-policy\.js", "error-handling\.js", "performance\.js", "translation-cache\.js"\)/);
   assert.ok(fs.existsSync(path.join(ROOT, "performance.js")));
   assert.ok(fs.existsSync(path.join(ROOT, "translation-cache.js")));
 });

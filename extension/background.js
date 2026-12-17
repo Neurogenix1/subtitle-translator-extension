@@ -1,12 +1,13 @@
 /* Service worker: API relay + main-world YouTube player response extraction.
  * The GapGPT API key lives only in backend/.env and is never present in the extension. */
 
-importScripts("error-handling.js", "performance.js", "translation-cache.js");
+importScripts("url-policy.js", "error-handling.js", "performance.js", "translation-cache.js");
 
 const BACKEND = "http://127.0.0.1:8000";
 const Errors = globalThis.YTSTErrors;
 const Performance = globalThis.YTSTPerformance;
 const TranslationCache = globalThis.YTSTTranslationCache;
+const UrlPolicy = globalThis.YTSTUrlPolicy;
 const inFlightTranslations = Performance.createInFlightDeduper();
 
 let cachedCatalogue = null;
@@ -59,7 +60,7 @@ function timeoutFor(path, options) {
 async function apiRequest(message) {
   const path = message.path;
   const method = String(message.method || "GET").toUpperCase();
-  if (typeof path !== "string" || !path.startsWith("/") || path.startsWith("//") || method === "CONNECT") {
+  if (!UrlPolicy.isAllowedBackendPath(path) || method === "CONNECT") {
     return apiError("bad_request", "", 0);
   }
   if (!["GET", "POST"].includes(method)) {
@@ -116,16 +117,7 @@ async function apiRequest(message) {
 }
 
 function isAllowedCaptionUrl(raw) {
-  try {
-    const url = new URL(raw);
-    return (
-      url.protocol === "https:" &&
-      (url.hostname === "www.youtube.com" || url.hostname === "youtube.com" || url.hostname.endsWith(".youtube.com")) &&
-      url.pathname.startsWith("/api/timedtext")
-    );
-  } catch (_err) {
-    return false;
-  }
+  return UrlPolicy.isAllowedCaptionUrl(raw);
 }
 
 async function fetchCaptionTrack(message) {

@@ -3,12 +3,15 @@
   "name": "YouTube Subtitle Translator",
   "version": "1.6.0",
   "description": "Translated subtitles (default Persian, RTL) over regular YouTube videos, synced to the player.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwOVSSz7K5YvpBEDZNZ1E7UKlE83GD/R7n0RufbjjqTVE6wp5UlbS4lm7/cpvgQJfwfLv1k5ltgaKkX9MCqPqA1HkZE8T76u2gbLRmo+SXapkVbYP4n5yXaZ/6zQ1uB81wFB6eTHg1McFjnZ9XeyoFciSLoDBqFsXqlbjGhge1HmJqt4xTTtoEKNXdH+w1SQV9u166J6rBFHq+lzPTsC6Q/pi1hkod74xiT4p3ez8eCO53EDeQJuz7K2wQtcpMLqkR2Yj7mr0hwifXlwbkKlx8gZ9HO8Akb7FpOMma0s6y3R8SZ8lKPZ9mJYghdqGyBUbT1q4abg1O+uHaHR46MunRwIDAQAB",
   "permissions": ["storage", "scripting"],
   "host_permissions": [
     "https://www.youtube.com/*",
-    "http://127.0.0.1:8000/*",
-    "http://localhost:8000/*"
+    "http://127.0.0.1:8000/*"
   ],
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; script-src 'self'; object-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self' http://127.0.0.1:8000 https://www.youtube.com; base-uri 'none'; form-action 'none'"
+  },
   "background": {
     "service_worker": "background.js"
   },
