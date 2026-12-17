@@ -1,10 +1,11 @@
-"""Security helpers for the local backend (Security Stage 2).
+"""Security helpers for the local backend (Security Stages 2-3).
 
 - Pairing token generated on first run and stored in a gitignored file.
 - Constant-time bearer-token authentication middleware.
 - Request size limits and a small in-memory sliding-window rate limiter.
 - Log/error redaction for API keys, pairing tokens, cookies, proxy credentials
   and URLs containing query tokens.
+- Safe startup warnings for local cookie files and browser cookie extraction.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from urllib.parse import unquote, urlsplit
 
 from starlette.datastructures import Headers
 
+from .config import BACKEND_DIR
 from .errors import message as catalog_message
 
 REDACTED = "<redacted>"
@@ -67,6 +69,52 @@ def collect_secrets(settings: object, extra: Iterable[object] = ()) -> list[str]
     cleaned = [str(value) for value in values if isinstance(value, str) and value]
     register_secrets(cleaned)
     return cleaned
+
+
+def cookie_safety_warnings(settings: object, default_cookie_file: Path | None = None) -> list[str]:
+    """Return static startup warnings for cookie-based YouTube access.
+
+    Messages never include cookie contents, configured browser profile names or
+    user-specific absolute paths; only the fixed setting names/file labels.
+    """
+    warnings: list[str] = []
+    cookie_file = getattr(settings, "ytdlp_cookie_file", None)
+    browser_source = getattr(settings, "ytdlp_cookies_from_browser", None)
+    has_cookie_file = isinstance(cookie_file, str) and bool(cookie_file.strip())
+    has_browser_source = isinstance(browser_source, str) and bool(browser_source.strip())
+    default_path = Path(default_cookie_file) if default_cookie_file is not None else BACKEND_DIR / "cookies.txt"
+
+    if has_cookie_file:
+        path = Path(cookie_file)
+        if path.is_file():
+            warnings.append(
+                "YTDLP_COOKIE_FILE is configured and the cookie file exists. "
+                "It may contain YouTube session cookies: keep it private, never commit or share it, "
+                "and prefer a secondary YouTube account."
+            )
+        else:
+            warnings.append(
+                "YTDLP_COOKIE_FILE is configured but the cookie file was not found; "
+                "yt-dlp will run without cookies."
+            )
+    elif default_path.is_file():
+        warnings.append(
+            "backend/cookies.txt exists on disk but YTDLP_COOKIE_FILE is not set, so it is not used. "
+            "It may contain YouTube session cookies: keep it private, never commit it, or delete it if unused."
+        )
+
+    if has_browser_source:
+        if has_cookie_file:
+            warnings.append(
+                "YTDLP_COOKIES_FROM_BROWSER is set but ignored because YTDLP_COOKIE_FILE takes precedence. "
+                "Use a secondary YouTube account for any cookie source and never commit browser profiles."
+            )
+        else:
+            warnings.append(
+                "YTDLP_COOKIES_FROM_BROWSER is set: yt-dlp may read cookies from a local browser profile. "
+                "Use a secondary YouTube account and never commit browser profiles or cookie files."
+            )
+    return warnings
 
 
 _URL_USERINFO_RE = re.compile(

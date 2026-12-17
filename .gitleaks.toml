@@ -1,0 +1,16 @@
+# Gitleaks configuration for the local repository.
+# Extends the default ruleset and allowlists only confirmed non-secret fixtures:
+# dummy credentials used by redaction tests and the public Chrome extension key.
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Confirmed false positives: redaction-test fixtures and public manifest key"
+paths = [
+  '''^backend/tests/test_security\.py$''',
+  '''^extension/tests/error-handling\.test\.js$''',
+]
+regexes = [
+  '''MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA''',
+]

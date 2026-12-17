@@ -26,6 +26,7 @@ from .security import (
     RequestSizeLimitMiddleware,
     SlidingWindowRateLimiter,
     collect_secrets,
+    cookie_safety_warnings,
     install_log_redaction,
     redact_text,
 )
@@ -133,6 +134,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         token_store.get()
+        for warning in cookie_safety_warnings(settings):
+            logger.warning("Cookie safety: %s", warning)
         yield
 
     app = FastAPI(

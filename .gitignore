@@ -1,11 +1,30 @@
-# Secrets — never commit API keys or session cookies
+# Secrets — never commit API keys, pairing tokens, private keys or session cookies
 .env
 .env.*
 !.env.example
 cookies.txt
+cookies*.txt
+*.cookies
+*.cookies.txt
+cookies.sqlite
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+.netrc
+.pypirc
+.npmrc
+.aws/
+.ssh/
 # Backend pairing token generated on first run
 .pairing-token
 backend/.pairing-token
+# Local backups that may contain secret-bearing files
+*.bak
+*.bak-*
+*.orig
+*.old
 
 # Python / uv
 .venv/
@@ -15,13 +34,23 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 .ruff_cache/
+.mypy_cache/
+.tox/
+.nox/
+.coverage
+coverage.xml
+htmlcov/
+build/
+dist/
 
 # Node
 node_modules/
+coverage/
 
 # Runtime data
 backend/cache/
 backend/tmp/
+logs/
 *.log
 
 # Local test browser profiles
@@ -35,6 +64,11 @@ chromium-profile*/
 chromium-profiles/
 firefox-profile*/
 firefox-profiles/
+profiles/
+user-data*/
+chrome-user-data*/
+browser-data*/
+User Data/
 *-profile/
 *-profiles/
 .puppeteer*/
@@ -45,5 +79,6 @@ test-results/
 # OS / editors
 .DS_Store
 Thumbs.db
+Desktop.ini
 .idea/
 .vscode/
