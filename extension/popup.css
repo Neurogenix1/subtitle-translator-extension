@@ -23,6 +23,10 @@
   box-sizing: border-box;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 body {
   margin: 0;
   width: 340px;
@@ -412,6 +416,91 @@ html[dir="rtl"] .preview-label {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
+}
+
+/* Setup / onboarding card */
+.setup-card {
+  border-color: rgba(242, 184, 75, 0.45);
+  background: linear-gradient(180deg, rgba(242, 184, 75, 0.08), rgba(28, 28, 32, 0) 46%), var(--card);
+}
+
+.setup-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.setup-dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+
+.setup-title {
+  margin: 0;
+  color: var(--text);
+}
+
+.setup-lead {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.setup-step {
+  margin-top: 10px;
+}
+
+.setup-step-title {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.setup-code {
+  margin: 6px 0 0;
+  padding: 7px 9px;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.32);
+  border: 1px solid var(--line);
+  color: #cfe8ff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Courier New", monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.setup-step .hint,
+.setup-gap {
+  margin-top: 5px;
+}
+
+.setup-offline .setup-lead {
+  margin-top: 8px;
+}
+
+.setup-btn {
+  width: 100%;
+  margin-top: 12px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(62, 166, 255, 0.55);
+  background: rgba(62, 166, 255, 0.16);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.setup-btn:hover {
+  background: rgba(62, 166, 255, 0.26);
 }
 
 /* Backend status */

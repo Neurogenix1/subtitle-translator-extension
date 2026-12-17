@@ -41,6 +41,7 @@
 
   const FIRST_BATCH_SIZE = 20; // get the first subtitles on screen quickly
   const BATCH_SIZE = 40; // ~40 cues per request, matching backend batching
+  const SUCCESS_BADGE_MS = 3000; // success status fades out quickly
 
   const CSS_TEXT = `
 :host { all: initial; }
@@ -57,10 +58,14 @@
 .box[data-bilingual="false"] .translation { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .sync-indicator { position: absolute; left: 50%; top: 18px; transform: translateX(-50%); z-index: 7; padding: 5px 10px; border-radius: 999px; background: rgba(15, 15, 18, 0.9); color: #fff; border: 1px solid rgba(255, 255, 255, 0.18); box-shadow: 0 3px 12px rgba(0, 0, 0, 0.45); font-size: 12px; font-weight: 600; line-height: 1.3; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity 0.25s ease; }
 .sync-indicator.show { opacity: 1; }
-.badge { position: absolute; top: 14px; right: 14px; max-width: min(76%, 680px); display: none; align-items: flex-start; gap: 8px; padding: 8px 12px; border-radius: 9px; background: rgba(15, 15, 18, 0.9); color: #f1f1f1; font-size: 13px; line-height: 1.4; box-shadow: 0 2px 12px rgba(0, 0, 0, 0.4); }
-.badge[data-kind="error"] { background: rgba(105, 24, 24, 0.95); color: #fff; }
-.badge .dot { flex: none; width: 8px; height: 8px; margin-top: 4px; border-radius: 50%; background: #3ea6ff; animation: ytst-pulse 1.2s ease-in-out infinite; }
+.badge { position: absolute; top: 12px; right: 12px; max-width: min(70%, 420px); display: none; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 999px; overflow: hidden; background: rgba(15, 15, 18, 0.78); color: #ececec; border: 1px solid rgba(255, 255, 255, 0.12); font-size: 11.5px; line-height: 1.35; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); }
+.badge[data-kind="progress"]::after { content: ""; position: absolute; left: 0; bottom: 0; height: 2px; width: var(--progress, 0%); background: #3ea6ff; transition: width 0.25s ease; }
+.badge[data-kind="success"] { background: rgba(18, 74, 42, 0.88); border-color: rgba(67, 209, 122, 0.4); color: #eafff1; }
+.badge[data-kind="error"] { background: rgba(105, 24, 24, 0.95); color: #fff; border-radius: 9px; }
+.badge .dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: #3ea6ff; animation: ytst-pulse 1.2s ease-in-out infinite; }
+.badge[data-kind="success"] .dot { background: #43d17a; animation: none; }
 .badge[data-kind="error"] .dot { background: #ff7373; animation: none; }
+.badge-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @keyframes ytst-pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
 .prompt { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: none; width: min(440px, calc(100% - 32px)); background: rgba(20, 20, 22, 0.97); color: #f1f1f1; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 14px; padding: 18px 18px 16px; box-shadow: 0 16px 48px rgba(0, 0, 0, 0.6); pointer-events: auto; font-size: 14px; }
 .prompt h3 { margin: 0 0 6px; font-size: 16px; font-weight: 600; line-height: 1.3; }
@@ -86,6 +91,7 @@
 .notice-close:hover { background: rgba(255, 255, 255, 0.18); }
 .notice-text { margin: 4px 0 0; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-line; }
 .notice-action { margin: 6px 0 0; padding: 7px 8px; border-radius: 7px; background: rgba(255, 255, 255, 0.06); color: #d7d7dc; font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; white-space: pre-line; }
+.notice-command { margin: 8px 0 0; padding: 8px 10px; border-radius: 7px; background: rgba(0, 0, 0, 0.35); border: 1px solid rgba(255, 255, 255, 0.1); color: #cfe8ff; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Courier New", monospace; font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; direction: ltr; text-align: left; }
 .notice-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; margin-top: 9px; }
 .notice button:not(.notice-close) { font: inherit; font-size: 12.5px; font-weight: 600; border: 0; border-radius: 8px; padding: 7px 11px; cursor: pointer; }
 .notice button.primary { background: #3ea6ff; color: #0a0a0a; }
@@ -98,10 +104,12 @@
 :host([data-layout="miniplayer"]) .prompt { padding: 12px; border-radius: 10px; font-size: 12px; }
 :host([data-layout="miniplayer"]) .prompt p { font-size: 12px; margin-bottom: 8px; }
 :host([data-layout="miniplayer"]) .notice { top: 6px; left: 6px; width: min(340px, calc(100% - 12px)); padding: 8px 9px; font-size: 11.5px; }
-:host([data-layout="miniplayer"]) .notice-action { font-size: 11px; }
+:host([data-layout="miniplayer"]) .notice-action,
+:host([data-layout="miniplayer"]) .notice-command { font-size: 11px; }
 :host([data-layout="miniplayer"]) .sync-indicator { top: 6px; padding: 3px 8px; font-size: 10.5px; }
+:host([data-layout="miniplayer"]) .badge { top: 6px; right: 6px; padding: 3px 8px; font-size: 10.5px; }
 @media (prefers-reduced-motion: reduce) {
-  .subtitles, .progress i, .sync-indicator { transition: none; }
+  .subtitles, .progress i, .sync-indicator, .badge[data-kind="progress"]::after { transition: none; }
   .badge .dot { animation: none; }
 }
 `;
@@ -124,6 +132,9 @@
     placementCheckedAt: 0,
     badgeText: "",
     badgeKind: "info",
+    badgeProgress: 0,
+    badgeTimer: null,
+    badgeToken: 0,
     promptState: { primary: null, secondary: null },
     captionMeta: null,
     catalogue: null,
@@ -1041,6 +1052,7 @@
     const noticeClose = mk("button", { class: "notice-close", type: "button", "aria-label": "Dismiss", title: "Dismiss" }, "×");
     const noticeHead = mk("div", { class: "notice-head" }, noticeTitle, noticeClose);
     const noticeText = mk("div", { class: "notice-text" });
+    const noticeCommand = mk("pre", { class: "notice-command", dir: "ltr" });
     const noticeAction = mk("div", { class: "notice-action" });
     const noticeActions = mk("div", { class: "notice-actions" });
     const notice = mk(
@@ -1048,12 +1060,23 @@
       { class: "notice", role: "alert", "aria-live": "polite" },
       noticeHead,
       noticeText,
+      noticeCommand,
       noticeAction,
       noticeActions
     );
 
     stage.append(subtitles, syncIndicator, badge, notice, prompt);
     root.append(style, stage);
+
+    // Clicks inside our cards must not reach YouTube's player click-to-pause handler.
+    const stopPlayerPointer = (event) => {
+      event.stopPropagation();
+    };
+    for (const surface of [notice, prompt]) {
+      for (const evt of ["click", "mousedown", "pointerdown", "dblclick"]) {
+        surface.addEventListener(evt, stopPlayerPointer);
+      }
+    }
 
     bindSubtitleInteractions(box);
 
@@ -1080,7 +1103,7 @@
     state.ui = {
       host, root, stage, subtitles, box, original, translation, syncIndicator,
       badge, badgeDot, badgeText,
-      notice, noticeTitle, noticeClose, noticeText, noticeAction, noticeActions,
+      notice, noticeTitle, noticeClose, noticeText, noticeCommand, noticeAction, noticeActions,
       prompt, promptTitle, promptText, promptMeta, promptStatus, promptPercent, progress, progressFill, actions, secondaryBtn, primaryBtn,
     };
     return state.ui;
@@ -1619,14 +1642,51 @@
       return;
     }
     ui.badge.dataset.kind = state.badgeKind || "info";
+    const progress = Math.max(0, Math.min(100, Number(state.badgeProgress) || 0));
+    ui.badge.style.setProperty("--progress", `${progress}%`);
     ui.badgeText.textContent = state.badgeText;
     ui.badge.style.display = "flex";
   }
 
-  function setBadge(text, kind = "info") {
+  function clearBadge() {
+    if (state.badgeTimer) {
+      clearTimeout(state.badgeTimer);
+      state.badgeTimer = null;
+    }
+    state.badgeToken += 1;
+    state.badgeText = "";
+    state.badgeKind = "info";
+    state.badgeProgress = 0;
+    applyBadge();
+  }
+
+  function setBadge(text, kind = "info", opts = {}) {
+    if (state.badgeTimer) {
+      clearTimeout(state.badgeTimer);
+      state.badgeTimer = null;
+    }
+    const token = ++state.badgeToken;
     state.badgeText = text || "";
     state.badgeKind = kind;
+    state.badgeProgress = opts && Number.isFinite(Number(opts.progress)) ? Number(opts.progress) : 0;
     applyBadge();
+    if (!state.badgeText) return;
+    const autoHideMs =
+      opts && opts.autoHideMs != null
+        ? Math.max(0, Number(opts.autoHideMs) || 0)
+        : kind === "success"
+          ? SUCCESS_BADGE_MS
+          : 0;
+    if (autoHideMs > 0) {
+      state.badgeTimer = setTimeout(() => {
+        if (state.badgeToken !== token) return;
+        state.badgeTimer = null;
+        state.badgeText = "";
+        state.badgeKind = "info";
+        state.badgeProgress = 0;
+        applyBadge();
+      }, autoHideMs);
+    }
   }
 
   function hideSubtitles() {
@@ -1690,6 +1750,7 @@
     const severity = cfg.severity === "warning" || cfg.severity === "info" ? cfg.severity : "error";
     const title = cfg.title || "";
     const message = cfg.message || "";
+    const command = typeof cfg.command === "string" ? cfg.command.trim() : "";
     const actionText = cfg.actionText || "";
     const buttons = Array.isArray(cfg.buttons) ? cfg.buttons.filter(Boolean) : [];
     state.noticeState = {
@@ -1705,6 +1766,8 @@
     ui.noticeTitle.style.display = title ? "block" : "none";
     ui.noticeText.textContent = message;
     ui.noticeText.style.display = message ? "block" : "none";
+    ui.noticeCommand.textContent = command;
+    ui.noticeCommand.style.display = command ? "block" : "none";
     ui.noticeAction.textContent = actionText;
     ui.noticeAction.style.display = actionText ? "block" : "none";
     ui.noticeActions.textContent = "";
@@ -1812,17 +1875,22 @@
       }
     }
     buttons.push({ id: "dismiss", label: tr("dismiss"), secondary: true, onClick: hideNotice });
+    const onboarding = info.code === "backend_unreachable";
+    const onboardingCommand = onboarding && info.command ? info.command : "";
     const warningMessages = Array.isArray(opts.warningMessages) ? opts.warningMessages.filter(Boolean) : [];
     const actionText =
       opts.actionText != null
         ? opts.actionText
-        : [info.action, ...warningMessages.map((text) => `⚠ ${text}`)].filter(Boolean).join("\n");
+        : onboardingCommand
+          ? tr("backendOnboardingHint")
+          : [info.action, ...warningMessages.map((text) => `⚠ ${text}`)].filter(Boolean).join("\n");
     renderNotice({
       code: info.code,
       kind: "error",
       severity: info.severity === "info" ? "info" : info.severity === "warning" ? "warning" : "error",
-      title: opts.title || "",
+      title: opts.title || (onboarding ? tr("backendOnboardingTitle") : ""),
       message: opts.message || info.message,
+      command: onboardingCommand,
       actionText,
       buttons,
       autoHideMs: opts.autoHideMs != null ? opts.autoHideMs : info.autoHideMs,
@@ -1879,9 +1947,7 @@
     setMode("error");
     hideSubtitles();
     hidePrompt();
-    state.badgeText = "";
-    state.badgeKind = "info";
-    if (state.ui) state.ui.badge.style.display = "none";
+    clearBadge();
     stopRenderLoop();
     showErrorNotice("extension_context_invalidated", { surface: "translation" });
   }
@@ -2002,12 +2068,8 @@
     hideSubtitles();
     hidePrompt();
     hideNotice();
-    state.badgeText = "";
-    state.badgeKind = "info";
-    if (state.ui) {
-      state.ui.badge.style.display = "none";
-      state.ui.prompt.style.display = "none";
-    }
+    clearBadge();
+    if (state.ui) state.ui.prompt.style.display = "none";
     if (state.host) state.host.style.display = "none";
     syncNativeCaptionOverride();
   }
@@ -2170,8 +2232,7 @@
     state.renderKey = null;
     state.placementKey = null;
     state.placementCheckedAt = 0;
-    state.badgeText = "";
-    state.badgeKind = "info";
+    clearBadge();
     state.promptState = { primary: null, secondary: null };
     state.captionMeta = null;
     state.lastError = null;
@@ -2188,7 +2249,6 @@
     if (state.ui) {
       state.ui.subtitles.style.display = "none";
       state.ui.prompt.style.display = "none";
-      state.ui.badge.style.display = "none";
       if (state.ui.box) state.ui.box.classList.remove("dragging");
     }
   }
@@ -2234,7 +2294,10 @@
 
   function updateTranslationBadge() {
     if (!state.settings.enabled) return;
-    setBadge(`Translating subtitles… ${state.translated.size}/${state.sourceCues.length}`, "info");
+    const total = state.sourceCues.length;
+    const done = state.translated.size;
+    const progress = total > 0 ? Math.round((done / total) * 100) : 0;
+    setBadge(tr("translatingSubtitles", { done, total }), "progress", { progress });
   }
 
   async function beginTranslation(gen) {
@@ -2271,7 +2334,7 @@
         if (failure.code === "extension_context_invalidated") return;
         setMode("error");
         hideSubtitles();
-        setBadge("");
+        clearBadge();
         showErrorNotice(failure.code, {
           variant: failure.variant,
           status: failure.status,
@@ -2303,7 +2366,7 @@
     if (isStale(gen)) return;
     clearErrorUi();
     setMode("ready");
-    setBadge("");
+    setBadge(tr("subtitlesReady"), "success");
   }
 
   // ------------------------------------------------------------------ fallback ("Generate subtitles?")
@@ -2345,7 +2408,7 @@
     hidePrompt();
     setMode("prompt_error");
     hideSubtitles();
-    setBadge("");
+    clearBadge();
     showErrorNotice("video_too_long", {
       surface: "generation",
       title: tr("longVideoTitle"),
@@ -2360,7 +2423,7 @@
         hideNotice();
         hidePrompt();
         hideSubtitles();
-        setBadge("");
+        clearBadge();
         setMode("dismissed");
       },
     });
@@ -2391,7 +2454,7 @@
     hidePrompt();
     setMode("prompt_error");
     hideSubtitles();
-    setBadge("");
+    clearBadge();
     const warningMessages = [];
     if (Array.isArray(opts.warnings)) {
       for (const raw of opts.warnings) {
@@ -2423,7 +2486,7 @@
     if (isStale(gen) || !state.ui) return;
     setMode("prompt");
     hideSubtitles();
-    setBadge("");
+    clearBadge();
     const lang = languageInfo(state.settings.targetLang).label;
     showPromptCard({
       title: "Generate subtitles?",
@@ -2577,7 +2640,7 @@
       if (Array.isArray(job.warnings) && job.warnings.length) displayWarnings(job.warnings);
       if (job.status === "done") {
         hidePrompt();
-        setBadge("Loading subtitles…");
+        setBadge(tr("loadingSubtitles"));
         const transcript = await requestWithRetry(
           "GET",
           `/generated-subtitles/${encodeURIComponent(state.videoId)}`,
@@ -2618,7 +2681,7 @@
         state.translated = new Map(doneCues.map((cue) => [cue.id, cue.text]));
         setMode("ready");
         state.renderKey = null;
-        setBadge("");
+        setBadge(tr("subtitlesReady"), "success");
         return;
       }
       if (job.status === "error") {
@@ -2713,7 +2776,7 @@
     setMode("error");
     hideSubtitles();
     hidePrompt();
-    setBadge("");
+    clearBadge();
     showErrorNotice("captions_unreadable", {
       surface: "captions",
       onRetry: () => {
@@ -2750,7 +2813,7 @@
     }
 
     setMode("loading");
-    setBadge("Loading subtitles…");
+    setBadge(tr("loadingSubtitles"));
     loadSyncOffset(videoId, gen);
 
     const video = await waitForVideo(gen);
@@ -2759,7 +2822,7 @@
       setMode("error");
       hideSubtitles();
       hidePrompt();
-      setBadge("");
+      clearBadge();
       logLayoutChanged({ reason: "YouTube video player element not found" });
       showErrorNotice("unknown_error", {
         surface: "translation",
@@ -2785,14 +2848,14 @@
         setMode("unsupported");
         hideSubtitles();
         hidePrompt();
-        setBadge("");
+        clearBadge();
         showErrorNotice("live_or_premiere", { variant: playability.variant, surface: "translation" });
         diag("FINAL", { videoId, decision: "unsupported", reason: "live stream or premiere" });
       } else {
         setMode("error");
         hideSubtitles();
         hidePrompt();
-        setBadge("");
+        clearBadge();
         showErrorNotice(playability.code, { variant: playability.variant, surface: "translation" });
         diag("FINAL", {
           videoId,
@@ -2842,7 +2905,7 @@
 
       // (a) Capture the player's own /api/timedtext response. A cold fetch of the
       // same URL is usually gated by a PO token and returns an empty body.
-      setBadge("Reading captions…");
+      setBadge(tr("readingCaptions"));
       let hooked = await waitForHookedCaption(info, preferred, gen);
       if (isStale(gen)) return;
       if (!hooked) hooked = await fetchDirectCaptionTrack(preferred, gen);
@@ -2922,7 +2985,7 @@
           setMode("error");
           hideSubtitles();
           hidePrompt();
-          setBadge("");
+          clearBadge();
           showErrorNotice(infoFailure.code, {
             variant: infoFailure.variant,
             status: infoFailure.status,
@@ -3036,7 +3099,7 @@
       setMode("error");
       hideSubtitles();
       hidePrompt();
-      setBadge("");
+      clearBadge();
       showErrorNotice(failure.code, {
         variant: failure.variant,
         status: failure.status,

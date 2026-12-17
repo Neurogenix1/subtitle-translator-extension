@@ -23,6 +23,50 @@
         </div>
       </header>
 
+      <section class="card setup-card" id="setupCard" hidden aria-live="polite">
+        <div class="setup-head">
+          <span class="setup-dot" aria-hidden="true"></span>
+          <h2 class="section-title setup-title" id="setupTitle" data-i18n="setupTitle">Setup needed</h2>
+        </div>
+        <div id="setupSteps">
+          <p class="setup-lead" data-i18n="setupLead">
+            The backend is running, but it isn't configured yet. Finish these steps:
+          </p>
+          <div class="setup-step">
+            <div class="setup-step-title" data-i18n="setupStepCopy">1. Copy .env.example to .env</div>
+            <pre class="setup-code" dir="ltr">cd backend
+Copy-Item .env.example .env   # Windows PowerShell
+cp .env.example .env          # macOS / Linux</pre>
+            <div class="hint" data-i18n="setupCopyHint">
+              Run this inside the backend folder (PowerShell or a macOS/Linux terminal).
+            </div>
+          </div>
+          <div class="setup-step">
+            <div class="setup-step-title" data-i18n="setupStepKey">2. Set GAPGPT_API_KEY in backend/.env</div>
+            <pre class="setup-code" dir="ltr">GAPGPT_API_KEY=your_key_here</pre>
+            <div class="hint" data-i18n="setupModelsHint">
+              Optional: run uv run python scripts/feasibility.py to pick TRANSLATE_MODEL and STT_MODEL automatically.
+            </div>
+          </div>
+          <div class="setup-step">
+            <div class="setup-step-title" data-i18n="setupStepRestart">
+              3. Restart the backend (stop it with stop.bat / ./stop.sh, then start it again)
+            </div>
+          </div>
+        </div>
+        <div class="setup-offline" id="setupOffline" hidden>
+          <p class="setup-lead" id="setupOfflineMessage"></p>
+          <pre class="setup-code" id="setupOfflineCommand" dir="ltr"></pre>
+          <div class="hint setup-gap" data-i18n="setupOfflineHint">
+            Run this command from the project folder, then press Retry.
+          </div>
+          <div class="hint setup-gap" id="setupScriptsHint" data-i18n="setupScriptsHint">
+            Or use start.bat (Windows) / ./start.sh (macOS/Linux); stop.bat / ./stop.sh frees port 8000.
+          </div>
+        </div>
+        <button type="button" class="setup-btn" id="setupAction">Check again</button>
+      </section>
+
       <section class="card">
         <div class="row">
           <div class="copy">

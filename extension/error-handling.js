@@ -32,6 +32,12 @@
         "This video is about {minutes} minutes long. Generating subtitles can take a while and uses speech-to-text and translation credits. The configured warning limit is {limit} minutes. Continue anyway?",
       longVideoUnknownText:
         "This video is longer than the configured {limit}-minute limit. Generating subtitles can take a while and uses speech-to-text and translation credits. Continue anyway?",
+      backendOnboardingTitle: "Start the local backend",
+      backendOnboardingHint: "Or run start.bat (Windows) / ./start.sh (macOS/Linux) from the project folder, then press Retry.",
+      loadingSubtitles: "Loading subtitles…",
+      readingCaptions: "Reading captions…",
+      translatingSubtitles: "Translating… {done}/{total}",
+      subtitlesReady: "Subtitles ready",
     },
     fa: {
       retry: "تلاش دوباره",
@@ -51,6 +57,12 @@
         "طول این ویدیو حدود {minutes} دقیقه است. ساخت زیرنویس ممکن است زمان‌بر باشد و از اعتبار تبدیل گفتار و ترجمه استفاده کند. حد هشدار تنظیم‌شده {limit} دقیقه است. با این حال ادامه می‌دهید؟",
       longVideoUnknownText:
         "این ویدیو از حد تنظیم‌شده {limit} دقیقه طولانی‌تر است. ساخت زیرنویس ممکن است زمان‌بر باشد و از اعتبار تبدیل گفتار و ترجمه استفاده کند. با این حال ادامه می‌دهید؟",
+      backendOnboardingTitle: "بک‌اند محلی را اجرا کنید",
+      backendOnboardingHint: "یا از پوشه پروژه start.bat (ویندوز) یا ./start.sh (مک/لینوکس) را اجرا کنید، سپس «تلاش دوباره» را بزنید.",
+      loadingSubtitles: "در حال بارگذاری زیرنویس‌ها…",
+      readingCaptions: "در حال خواندن زیرنویس…",
+      translatingSubtitles: "در حال ترجمه… {done}/{total}",
+      subtitlesReady: "زیرنویس آماده شد",
     },
   };
 
@@ -110,13 +122,14 @@
         retryable: true,
         autoHideMs: 0,
         actionKind: "retry",
+        command: "cd backend\nuv run uvicorn app.main:app --host 127.0.0.1 --port 8000",
         message: {
           en: "The local backend is not running or cannot be reached.",
           fa: "بک‌اند محلی اجرا نشده یا در دسترس نیست.",
         },
         action: {
-          en: "Start the backend from the project folder:\ncd backend\nuv run uvicorn app.main:app --host 127.0.0.1 --port 8000\nThen press Retry.",
-          fa: "بک‌اند را از پوشه پروژه اجرا کنید:\ncd backend\nuv run uvicorn app.main:app --host 127.0.0.1 --port 8000\nسپس «تلاش دوباره» را بزنید.",
+          en: "From the project folder, run start.bat (Windows) or ./start.sh (macOS/Linux), or run manually:\ncd backend\nuv run uvicorn app.main:app --host 127.0.0.1 --port 8000\nThen press Retry.",
+          fa: "از پوشه پروژه start.bat (ویندوز) یا ./start.sh (مک/لینوکس) را اجرا کنید، یا به‌صورت دستی:\ncd backend\nuv run uvicorn app.main:app --host 127.0.0.1 --port 8000\nسپس «تلاش دوباره» را بزنید.",
         },
       },
       extension_context_invalidated: {
@@ -242,6 +255,7 @@
       actionKind: merged.actionKind || "none",
       message: textFor(merged.message, lang),
       action: textFor(merged.action, lang),
+      command: typeof merged.command === "string" ? merged.command : "",
       warning: warningText,
       details: {
         en: { message: textFor(merged.message, "en"), action: textFor(merged.action, "en") },
@@ -386,6 +400,27 @@
 
   function classifyChromeError(lastErrorMessage) {
     return isContextInvalidatedError(lastErrorMessage) ? "extension_context_invalidated" : null;
+  }
+
+  // First-run / setup state from GET /health. The popup shows Setup needed
+  // whenever the backend is reachable but has no API key or missing models.
+  function classifyHealth(health) {
+    const data = health && typeof health === "object" ? health : {};
+    const hasApiKey = data.has_api_key === true;
+    const translateModel = typeof data.translate_model === "string" ? data.translate_model.trim() : "";
+    const sttModel = typeof data.stt_model === "string" ? data.stt_model.trim() : "";
+    const hasModels = Boolean(translateModel && sttModel);
+    const ready = data.ready === true || (hasApiKey && hasModels);
+    return {
+      state: ready ? "ready" : "setup",
+      ready,
+      hasApiKey,
+      hasModels,
+      translateModel,
+      sttModel,
+      missingApiKey: !ready && !hasApiKey,
+      missingModels: !ready && hasApiKey && !hasModels,
+    };
   }
 
   function mapTransportFailure({ timedOut = false, lastErrorMessage = "", errorMessage = "", catalogue } = {}) {
@@ -671,6 +706,7 @@
     parseApiErrorBody,
     isContextInvalidatedError,
     classifyChromeError,
+    classifyHealth,
     mapTransportFailure,
     classifyPlayability,
     computeBackoff,

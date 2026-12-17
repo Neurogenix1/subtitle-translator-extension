@@ -46,6 +46,14 @@ const els = {
   previewTranslated: document.getElementById("previewTranslated"),
   status: document.getElementById("status"),
   statusText: document.getElementById("statusText"),
+  setupCard: document.getElementById("setupCard"),
+  setupTitle: document.getElementById("setupTitle"),
+  setupSteps: document.getElementById("setupSteps"),
+  setupOffline: document.getElementById("setupOffline"),
+  setupOfflineMessage: document.getElementById("setupOfflineMessage"),
+  setupOfflineCommand: document.getElementById("setupOfflineCommand"),
+  setupScriptsHint: document.getElementById("setupScriptsHint"),
+  setupAction: document.getElementById("setupAction"),
   captionSource: document.getElementById("captionSource"),
   captionBadge: document.getElementById("captionBadge"),
   copyDiagnostics: document.getElementById("copyDiagnostics"),
@@ -143,10 +151,8 @@ function renderHealthStatus() {
       translateModel: view.translateModel || "",
       sttModel: view.sttModel || "",
     });
-  } else if (view.kind === "noKey") {
-    text = errorInfo("provider_auth").message;
-  } else if (view.kind === "modelMissing") {
-    text = errorInfo("model_not_found").message;
+  } else if (view.kind === "noKey" || view.kind === "modelMissing") {
+    text = t("statusSetupNeeded");
   } else if (view.kind === "offline") {
     const info = errorInfo(view.code || "backend_unreachable", {
       variant: view.variant || null,
@@ -160,6 +166,37 @@ function renderHealthStatus() {
   }
   els.status.dataset.state = view.state || "checking";
   els.statusText.textContent = text;
+  renderSetupCard();
+}
+
+function renderSetupCard() {
+  if (!els.setupCard) return;
+  const view = healthView || { state: "checking", kind: "checking" };
+  if (view.kind === "noKey" || view.kind === "modelMissing") {
+    els.setupCard.hidden = false;
+    els.setupCard.dataset.mode = "setup";
+    els.setupTitle.textContent = t("setupTitle");
+    els.setupSteps.hidden = false;
+    els.setupOffline.hidden = true;
+    els.setupAction.textContent = t("setupRecheck");
+  } else if (view.kind === "offline") {
+    const info = errorInfo(view.code || "backend_unreachable", {
+      variant: view.variant || null,
+      status: view.status,
+    });
+    els.setupCard.hidden = false;
+    els.setupCard.dataset.mode = "offline";
+    els.setupTitle.textContent = t("setupOfflineTitle");
+    els.setupSteps.hidden = true;
+    els.setupOffline.hidden = false;
+    els.setupOfflineMessage.textContent = info.message || "";
+    els.setupOfflineCommand.textContent = info.command || "";
+    els.setupOfflineCommand.hidden = !info.command;
+    if (els.setupScriptsHint) els.setupScriptsHint.hidden = !info.command;
+    els.setupAction.textContent = t("setupRetry");
+  } else {
+    els.setupCard.hidden = true;
+  }
 }
 
 function setHealthView(state, kind, extra = {}) {
@@ -350,15 +387,33 @@ async function checkHealth() {
   const health = res.data || {};
   currentHealth = health;
   currentHealthError = null;
-  if (health.ready) {
+  const classified = Errors && typeof Errors.classifyHealth === "function"
+    ? Errors.classifyHealth(health)
+    : {
+        state: health.ready ? "ready" : "setup",
+        ready: !!health.ready,
+        hasApiKey: !!health.has_api_key,
+        hasModels: !!(health.translate_model && health.stt_model),
+        translateModel: health.translate_model || "",
+        sttModel: health.stt_model || "",
+        missingApiKey: !health.ready && !health.has_api_key,
+        missingModels: !health.ready && !!health.has_api_key && !(health.translate_model && health.stt_model),
+      };
+  if (classified.state === "ready") {
     setHealthView("online", "ready", {
-      translateModel: health.translate_model || "",
-      sttModel: health.stt_model || "",
+      translateModel: classified.translateModel || "",
+      sttModel: classified.sttModel || "",
     });
-  } else if (!health.has_api_key) {
-    setHealthView("warn", "noKey");
+  } else if (classified.missingApiKey) {
+    setHealthView("warn", "noKey", {
+      missingApiKey: true,
+      missingModels: classified.missingModels,
+    });
   } else {
-    setHealthView("warn", "modelMissing");
+    setHealthView("warn", "modelMissing", {
+      missingApiKey: false,
+      missingModels: true,
+    });
   }
 }
 
@@ -599,6 +654,11 @@ function bindControls() {
   els.status.addEventListener("click", () => {
     checkHealth();
   });
+  if (els.setupAction) {
+    els.setupAction.addEventListener("click", () => {
+      checkHealth();
+    });
+  }
   if (els.copyDiagnostics) {
     els.copyDiagnostics.addEventListener("click", () => {
       buildAndCopyDiagnostics().catch(() => {
