@@ -1,101 +1,220 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" dir="ltr">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>YouTube Subtitle Translator</title>
+    <title data-i18n="title">Subtitle Translator</title>
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
     <main class="popup">
       <header class="head">
         <img class="logo" src="icons/icon48.png" alt="" width="32" height="32" />
-        <div>
-          <h1>Subtitle Translator</h1>
-          <p>YouTube → translated captions</p>
+        <div class="head-copy">
+          <h1 data-i18n="title">Subtitle Translator</h1>
+          <p data-i18n="subtitle">YouTube → translated captions</p>
+        </div>
+        <div class="lang-switch">
+          <label class="sr-only" for="popupLang" data-i18n="languageLabel">Interface language</label>
+          <select id="popupLang" data-i18n-aria-label="languageLabel" aria-label="Interface language">
+            <option value="en" data-i18n="languageEnglish">English</option>
+            <option value="fa" data-i18n="languagePersian">فارسی</option>
+          </select>
         </div>
       </header>
 
       <section class="card">
         <div class="row">
-          <div>
-            <div class="label">Show translated subtitles</div>
-            <div class="hint">Overlay on regular YouTube videos</div>
+          <div class="copy">
+            <label class="label" for="enabled" data-i18n="enabledLabel">Show translated subtitles</label>
+            <div class="hint" data-i18n="enabledHint">Overlay on regular YouTube videos</div>
           </div>
-          <label class="switch" title="Turn translated subtitles on or off">
-            <input type="checkbox" id="enabled" aria-label="Show translated subtitles" />
-            <span class="slider"></span>
+          <label class="switch" data-i18n-title="enabledAria" title="Show translated subtitles">
+            <input type="checkbox" id="enabled" data-i18n-aria-label="enabledAria" aria-label="Show translated subtitles" />
+            <span class="slider" aria-hidden="true"></span>
           </label>
         </div>
       </section>
 
       <section class="card">
         <div class="row">
-          <div>
-            <div class="label">Caption source</div>
-            <div class="hint" id="captionSource">No YouTube video detected</div>
+          <div class="copy">
+            <div class="label" data-i18n="captionSourceLabel">Caption source</div>
+            <div class="hint" id="captionSource" data-i18n="captionOpenVideo">No YouTube video detected</div>
           </div>
-          <span class="pill" id="captionBadge" data-kind="none">—</span>
+          <span class="pill" id="captionBadge" data-kind="none" aria-hidden="true">—</span>
         </div>
       </section>
 
       <section class="card">
         <div class="field">
-          <label for="targetLang">Target language</label>
-          <select id="targetLang">
-            <option value="fa">Persian (فارسی) — default</option>
-            <option value="en">English</option>
-            <option value="ar">Arabic (العربية)</option>
-            <option value="tr">Turkish (Türkçe)</option>
-            <option value="es">Spanish (Español)</option>
-            <option value="fr">French (Français)</option>
-            <option value="de">German (Deutsch)</option>
-            <option value="ru">Russian (Русский)</option>
-            <option value="zh">Chinese (简体中文)</option>
-            <option value="hi">Hindi (हिन्दी)</option>
-            <option value="he">Hebrew (עברית)</option>
-            <option value="ur">Urdu (اردو)</option>
+          <label for="targetLang" data-i18n="targetLangLabel">Target language</label>
+          <select id="targetLang" data-i18n-aria-label="targetLangLabel" aria-label="Target language">
+            <option value="fa" data-i18n="targetLangFa">Persian (فارسی) — default</option>
+            <option value="en" data-i18n="targetLangEn">English</option>
+            <option value="ar" data-i18n="targetLangAr">Arabic (العربية)</option>
+            <option value="tr" data-i18n="targetLangTr">Turkish (Türkçe)</option>
+            <option value="es" data-i18n="targetLangEs">Spanish (Español)</option>
+            <option value="fr" data-i18n="targetLangFr">French (Français)</option>
+            <option value="de" data-i18n="targetLangDe">German (Deutsch)</option>
+            <option value="ru" data-i18n="targetLangRu">Russian (Русский)</option>
+            <option value="zh" data-i18n="targetLangZh">Chinese (简体中文)</option>
+            <option value="hi" data-i18n="targetLangHi">Hindi (हिन्दी)</option>
+            <option value="he" data-i18n="targetLangHe">Hebrew (עברית)</option>
+            <option value="ur" data-i18n="targetLangUr">Urdu (اردو)</option>
           </select>
         </div>
 
         <div class="field">
-          <div class="field-head">
-            <label for="fontSize">Subtitle font size</label>
-            <output id="fontSizeValue" for="fontSize">26px</output>
-          </div>
-          <input type="range" id="fontSize" min="16" max="44" step="2" value="26" />
-        </div>
-
-        <div class="field">
-          <span class="label" id="modeLabel">Display mode</span>
+          <span class="label" id="modeLabel" data-i18n="displayModeLabel">Display mode</span>
           <div class="segmented" role="radiogroup" aria-labelledby="modeLabel">
             <label>
               <input type="radio" name="displayMode" value="translated" />
-              <span>Translated only</span>
+              <span data-i18n="modeTranslated">Translated only</span>
             </label>
             <label>
               <input type="radio" name="displayMode" value="both" />
-              <span>Original + translated</span>
+              <span data-i18n="modeBoth">Original + translated</span>
             </label>
           </div>
         </div>
       </section>
 
-      <section class="preview" aria-label="Subtitle preview">
-        <div class="preview-label">Preview</div>
-        <div class="preview-box" id="previewBox" dir="rtl">
-          <div class="preview-original" id="previewOriginal" dir="auto">Never gonna give you up</div>
-          <div class="preview-translated" id="previewTranslated">هیچ‌وقت رهایت نمی‌کنم</div>
+      <section class="card">
+        <div class="row">
+          <div class="copy">
+            <label class="label" for="shortcutsEnabled" data-i18n="shortcutsLabel">Keyboard shortcuts</label>
+            <div class="hint" data-i18n="shortcutsHint">Alt+T subtitles · Alt+, / Alt+. sync · Alt+B bilingual</div>
+          </div>
+          <label class="switch" data-i18n-title="shortcutsAria" title="Enable keyboard shortcuts">
+            <input
+              type="checkbox"
+              id="shortcutsEnabled"
+              data-i18n-aria-label="shortcutsAria"
+              aria-label="Enable keyboard shortcuts"
+            />
+            <span class="slider" aria-hidden="true"></span>
+          </label>
         </div>
       </section>
 
-      <footer class="status" id="status" data-state="checking" title="Click to re-check backend">
-        <span class="dot" id="statusDot"></span>
-        <span class="status-text" id="statusText">Checking backend…</span>
-      </footer>
+      <section class="card">
+        <h2 class="section-title" data-i18n="styleSectionLabel">Subtitle style</h2>
 
-      <button class="diagnostics-btn" id="copyDiagnostics" type="button">Copy diagnostics</button>
+        <div class="field">
+          <div class="field-head">
+            <label for="fontSize" data-i18n="fontSizeLabel">Subtitle font size</label>
+            <output id="fontSizeValue" for="fontSize">26px</output>
+          </div>
+          <input
+            type="range"
+            id="fontSize"
+            min="16"
+            max="44"
+            step="2"
+            value="26"
+            data-i18n-aria-label="fontSizeLabel"
+            aria-label="Subtitle font size"
+          />
+        </div>
+
+        <div class="field">
+          <div class="field-head">
+            <label for="textColor" data-i18n="textColorLabel">Text color</label>
+            <output id="textColorValue" for="textColor">#ffffff</output>
+          </div>
+          <input
+            type="color"
+            id="textColor"
+            value="#ffffff"
+            data-i18n-aria-label="textColorLabel"
+            aria-label="Text color"
+          />
+        </div>
+
+        <div class="field">
+          <div class="field-head">
+            <label for="backgroundOpacity" data-i18n="backgroundOpacityLabel">Background opacity</label>
+            <output id="backgroundOpacityValue" for="backgroundOpacity">82%</output>
+          </div>
+          <input
+            type="range"
+            id="backgroundOpacity"
+            min="0"
+            max="100"
+            step="1"
+            value="82"
+            data-i18n-aria-label="backgroundOpacityLabel"
+            aria-label="Background opacity"
+          />
+        </div>
+
+        <div class="field">
+          <div class="row">
+            <div class="copy">
+              <label class="label" for="textOutline" data-i18n="textOutlineLabel">Text outline</label>
+              <div class="hint" data-i18n="textOutlineHint">Add an edge around subtitle text for readability</div>
+            </div>
+            <label class="switch" data-i18n-title="textOutlineLabel" title="Text outline">
+              <input type="checkbox" id="textOutline" data-i18n-aria-label="textOutlineLabel" aria-label="Text outline" />
+              <span class="slider" aria-hidden="true"></span>
+            </label>
+          </div>
+        </div>
+
+        <div class="field">
+          <div class="row">
+            <div class="copy">
+              <label class="label" for="bold" data-i18n="boldLabel">Bold text</label>
+              <div class="hint" data-i18n="boldHint">Use bold weight for the translated line</div>
+            </div>
+            <label class="switch" data-i18n-title="boldLabel" title="Bold text">
+              <input type="checkbox" id="bold" data-i18n-aria-label="boldLabel" aria-label="Bold text" />
+              <span class="slider" aria-hidden="true"></span>
+            </label>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          class="reset-btn"
+          id="resetDefaults"
+          data-i18n="resetDefaults"
+          data-i18n-aria-label="resetAria"
+          aria-label="Reset style settings to defaults"
+        >
+          Reset to defaults
+        </button>
+      </section>
+
+      <section class="preview" aria-labelledby="previewLabel">
+        <div class="preview-label" id="previewLabel" data-i18n="previewLabel">Preview</div>
+        <div class="preview-stage" role="img" data-i18n-aria-label="previewAria" aria-label="Subtitle preview">
+          <div class="preview-box" id="previewBox" dir="rtl" data-bilingual="false">
+            <div class="preview-original" id="previewOriginal" dir="auto">Never gonna give you up</div>
+            <div class="preview-translated" id="previewTranslated" dir="rtl">هیچ‌وقت رهایت نمی‌کنم</div>
+          </div>
+        </div>
+      </section>
+
+      <button
+        type="button"
+        class="status"
+        id="status"
+        data-state="checking"
+        data-i18n-aria-label="statusAria"
+        aria-label="Backend status — activate to re-check"
+      >
+        <span class="dot" id="statusDot" aria-hidden="true"></span>
+        <span class="status-text" id="statusText" data-i18n="statusChecking" aria-live="polite">Checking backend…</span>
+      </button>
+
+      <button type="button" class="diagnostics-btn" id="copyDiagnostics" data-i18n="copyDiagnostics">
+        Copy diagnostics
+      </button>
     </main>
+    <script src="subtitle-controls.js"></script>
+    <script src="popup-i18n.js"></script>
     <script src="error-handling.js"></script>
     <script src="popup.js"></script>
   </body>

@@ -1,0 +1,209 @@
+/* Popup localization (English + Persian/RTL). Pure logic shared by popup.js and Node tests.
+ * Loaded before popup.js as a classic script; exposes globalThis.YTSTPopupI18n. */
+(function init(root, factory) {
+  const api = factory();
+  if (typeof module === "object" && module.exports) {
+    module.exports = api;
+  } else {
+    root.YTSTPopupI18n = api;
+  }
+})(typeof globalThis !== "undefined" ? globalThis : this, function buildPopupI18n() {
+  "use strict";
+
+  const POPUP_LANGUAGES = Object.freeze(["en", "fa"]);
+
+  const POPUP_STRINGS = {
+    en: {
+      title: "Subtitle Translator",
+      subtitle: "YouTube → translated captions",
+      languageLabel: "Interface language",
+      languageEnglish: "English",
+      languagePersian: "فارسی",
+      enabledLabel: "Show translated subtitles",
+      enabledHint: "Overlay on regular YouTube videos",
+      enabledAria: "Show translated subtitles",
+      captionSourceLabel: "Caption source",
+      targetLangLabel: "Target language",
+      targetLangFa: "Persian (فارسی) — default",
+      targetLangEn: "English",
+      targetLangAr: "Arabic (العربية)",
+      targetLangTr: "Turkish (Türkçe)",
+      targetLangEs: "Spanish (Español)",
+      targetLangFr: "French (Français)",
+      targetLangDe: "German (Deutsch)",
+      targetLangRu: "Russian (Русский)",
+      targetLangZh: "Chinese (简体中文)",
+      targetLangHi: "Hindi (हिन्दी)",
+      targetLangHe: "Hebrew (עברית)",
+      targetLangUr: "Urdu (اردو)",
+      displayModeLabel: "Display mode",
+      modeTranslated: "Translated only",
+      modeBoth: "Original + translated",
+      shortcutsLabel: "Keyboard shortcuts",
+      shortcutsHint: "Alt+T subtitles · Alt+, / Alt+. sync · Alt+B bilingual",
+      shortcutsAria: "Enable keyboard shortcuts",
+      styleSectionLabel: "Subtitle style",
+      fontSizeLabel: "Subtitle font size",
+      textColorLabel: "Text color",
+      backgroundOpacityLabel: "Background opacity",
+      textOutlineLabel: "Text outline",
+      textOutlineHint: "Add an edge around subtitle text for readability",
+      boldLabel: "Bold text",
+      boldHint: "Use bold weight for the translated line",
+      resetDefaults: "Reset to defaults",
+      resetAria: "Reset style settings to defaults",
+      previewLabel: "Preview",
+      previewAria: "Subtitle preview",
+      statusAria: "Backend status — activate to re-check",
+      copyDiagnostics: "Copy diagnostics",
+      copied: "Copied",
+      copyFailed: "Copy failed",
+      statusChecking: "Checking backend…",
+      statusBackendReady: "Backend ready • {translateModel} • {sttModel}",
+      statusStartBackendHint: "Start it on 127.0.0.1:8000.",
+      captionOpenVideo: "Open a YouTube video to see the caption source.",
+      captionErrorWithCode: "{message} [{code}]",
+      badgeError: "ERROR",
+      badgeNone: "NONE",
+      badgeGen: "GEN",
+      badgeLive: "LIVE",
+      badgeOff: "OFF",
+      badgeAuto: "AUTO",
+      badgeTranscript: "TRANSCRIPT",
+      badgeCc: "CC",
+      badgePending: "…",
+      statusNoCaptionsPrompt: "No captions found — generation offered",
+      statusNoCaptionsDeclined: "No captions — generation declined",
+      statusGenerating: "Generating subtitles (Whisper)…",
+      statusPromptError: "Subtitle generation failed",
+      statusError: "Caption detection failed on this page",
+      statusUnsupported: "Live streams and premieres are not supported",
+      statusOff: "Extension is turned off",
+      statusDetecting: "Detecting captions…",
+      statusGenerated: "Generated subtitles (Whisper)",
+      statusAutoCaptions: "Auto-generated captions{lang}",
+      statusTranscriptPanel: "Transcript panel{lang}",
+      statusManualCaptions: "Manual captions{lang}",
+    },
+    fa: {
+      title: "مترجم زیرنویس",
+      subtitle: "یوتیوب → زیرنویس ترجمه‌شده",
+      languageLabel: "زبان رابط کاربری",
+      languageEnglish: "English",
+      languagePersian: "فارسی",
+      enabledLabel: "نمایش زیرنویس‌های ترجمه‌شده",
+      enabledHint: "نمایش روی ویدیوهای معمولی یوتیوب",
+      enabledAria: "نمایش زیرنویس‌های ترجمه‌شده",
+      captionSourceLabel: "منبع زیرنویس",
+      targetLangLabel: "زبان هدف",
+      targetLangFa: "فارسی — پیش‌فرض",
+      targetLangEn: "انگلیسی",
+      targetLangAr: "عربی (العربية)",
+      targetLangTr: "ترکی (Türkçe)",
+      targetLangEs: "اسپانیایی (Español)",
+      targetLangFr: "فرانسوی (Français)",
+      targetLangDe: "آلمانی (Deutsch)",
+      targetLangRu: "روسی (Русский)",
+      targetLangZh: "چینی (简体中文)",
+      targetLangHi: "هندی (हिन्दी)",
+      targetLangHe: "عبری (עברית)",
+      targetLangUr: "اردو",
+      displayModeLabel: "حالت نمایش",
+      modeTranslated: "فقط ترجمه",
+      modeBoth: "متن اصلی + ترجمه",
+      shortcutsLabel: "میان‌برهای صفحه‌کلید",
+      shortcutsHint: "Alt+T زیرنویس · Alt+, / Alt+. همگام‌سازی · Alt+B دوزبانه",
+      shortcutsAria: "فعال‌سازی میان‌برهای صفحه‌کلید",
+      styleSectionLabel: "ظاهر زیرنویس",
+      fontSizeLabel: "اندازه قلم زیرنویس",
+      textColorLabel: "رنگ متن",
+      backgroundOpacityLabel: "کدری پس‌زمینه",
+      textOutlineLabel: "حاشیه دور متن",
+      textOutlineHint: "افزودن خط دور متن زیرنویس برای خوانایی بیشتر",
+      boldLabel: "متن پررنگ",
+      boldHint: "استفاده از وزن پررنگ برای خط ترجمه",
+      resetDefaults: "بازنشانی به پیش‌فرض‌ها",
+      resetAria: "بازنشانی تنظیمات ظاهری به مقادیر پیش‌فرض",
+      previewLabel: "پیش‌نمایش",
+      previewAria: "پیش‌نمایش زیرنویس",
+      statusAria: "وضعیت بک‌اند — برای بررسی دوباره فعال کنید",
+      copyDiagnostics: "کپی گزارش تشخیصی",
+      copied: "کپی شد",
+      copyFailed: "کپی ناموفق بود",
+      statusChecking: "در حال بررسی بک‌اند…",
+      statusBackendReady: "بک‌اند آماده است • {translateModel} • {sttModel}",
+      statusStartBackendHint: "آن را روی 127.0.0.1:8000 اجرا کنید.",
+      captionOpenVideo: "برای دیدن منبع زیرنویس، یک ویدیوی یوتیوب باز کنید.",
+      captionErrorWithCode: "{message} [{code}]",
+      badgeError: "خطا",
+      badgeNone: "بدون",
+      badgeGen: "تولیدی",
+      badgeLive: "زنده",
+      badgeOff: "خاموش",
+      badgeAuto: "خودکار",
+      badgeTranscript: "متن",
+      badgeCc: "CC",
+      badgePending: "…",
+      statusNoCaptionsPrompt: "زیرنویسی پیدا نشد — تولید پیشنهاد شد",
+      statusNoCaptionsDeclined: "زیرنویسی نیست — تولید رد شد",
+      statusGenerating: "در حال تولید زیرنویس (Whisper)…",
+      statusPromptError: "تولید زیرنویس ناموفق بود",
+      statusError: "تشخیص زیرنویس در این صفحه ناموفق بود",
+      statusUnsupported: "پخش زنده و نمایش‌های افتتاحیه پشتیبانی نمی‌شوند",
+      statusOff: "افزونه خاموش است",
+      statusDetecting: "در حال تشخیص زیرنویس…",
+      statusGenerated: "زیرنویس تولیدشده (Whisper)",
+      statusAutoCaptions: "زیرنویس خودکار{lang}",
+      statusTranscriptPanel: "پنل رونوشت{lang}",
+      statusManualCaptions: "زیرنویس دستی{lang}",
+    },
+  };
+
+  function normalizeLang(value) {
+    const base = String(value == null ? "" : value)
+      .trim()
+      .toLowerCase()
+      .replace("_", "-")
+      .split("-")[0];
+    return POPUP_LANGUAGES.includes(base) ? base : "";
+  }
+
+  function resolvePopupLanguage({ saved = null, navigatorLanguage = "", navigatorLanguages = null } = {}) {
+    const savedLang = normalizeLang(saved);
+    if (savedLang) return savedLang;
+    let browser = navigatorLanguage;
+    if (!browser && Array.isArray(navigatorLanguages) && navigatorLanguages.length) {
+      browser = navigatorLanguages[0];
+    }
+    return normalizeLang(browser) === "fa" ? "fa" : "en";
+  }
+
+  function popupDirection(lang) {
+    return normalizeLang(lang) === "fa" ? "rtl" : "ltr";
+  }
+
+  function translatePopup(lang, key, vars) {
+    const resolved = normalizeLang(lang) || "en";
+    const dictionary = POPUP_STRINGS[resolved] || POPUP_STRINGS.en;
+    let text = typeof dictionary[key] === "string"
+      ? dictionary[key]
+      : typeof POPUP_STRINGS.en[key] === "string"
+        ? POPUP_STRINGS.en[key]
+        : String(key);
+    if (vars && typeof vars === "object") {
+      for (const [name, value] of Object.entries(vars)) {
+        text = text.split(`{${name}}`).join(String(value));
+      }
+    }
+    return text;
+  }
+
+  return {
+    POPUP_LANGUAGES,
+    POPUP_STRINGS,
+    normalizeLang,
+    resolvePopupLanguage,
+    popupDirection,
+    translatePopup,
+  };
+});

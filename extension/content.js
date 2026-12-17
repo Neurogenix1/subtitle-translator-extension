@@ -4,12 +4,25 @@
 (() => {
   "use strict";
 
-  const DEFAULT_SETTINGS = Object.freeze({
-    enabled: true,
-    targetLang: "fa",
-    fontSize: 26,
-    displayMode: "translated",
-  });
+  const Controls = globalThis.YTSTSubtitleControls;
+  const {
+    DEFAULT_SETTINGS,
+    computeSubtitleVisualStyle,
+    normalizeSettings: normalizeCommonSettings,
+    prepareSubtitleText,
+    splitSubtitleLines,
+    normalizeSyncOffset,
+    adjustSyncOffset,
+    formatSyncOffset,
+    subtitleLookupTime,
+    syncOffsetStorageKey,
+    isEditableTarget,
+    matchShortcut,
+    SHORTCUT_ACTIONS,
+    SYNC_OFFSET_STEP,
+    resolveSubtitlePlacement,
+    computeDraggedSubtitlePosition,
+  } = Controls;
 
   const LANGUAGES = {
     fa: { label: "Persian (Farsi)", rtl: true },
@@ -32,11 +45,18 @@
   const CSS_TEXT = `
 :host { all: initial; }
 *, *::before, *::after { box-sizing: border-box; }
-.stage { position: absolute; inset: 0; overflow: hidden; pointer-events: none; font-family: "YouTube Noto", Roboto, "Segoe UI", Tahoma, "Vazirmatn", "Iranian Sans", Arial, sans-serif; text-rendering: optimizeLegibility; }
+.stage { position: absolute; inset: 0; overflow: hidden; pointer-events: none; font-family: "Vazirmatn", "YouTube Noto", Roboto, "Segoe UI", Tahoma, "Iranian Sans", Arial, sans-serif; text-rendering: optimizeLegibility; }
 .subtitles { position: absolute; left: 0; right: 0; bottom: 11%; padding: 0 4%; display: none; justify-content: center; text-align: center; transition: bottom 0.18s ease; }
-.box { display: inline-block; max-width: min(100%, 1080px); background: rgba(8, 8, 10, 0.82); color: #fff; border-radius: 10px; padding: 6px 16px 8px; box-shadow: 0 3px 14px rgba(0, 0, 0, 0.4); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
-.original { font-weight: 500; opacity: 0.85; color: #f3f3f3; line-height: 1.35; }
-.translation { font-weight: 700; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8); }
+.subtitles[data-custom="true"] { top: 0; bottom: 0; padding: 0; transition: none; }
+.box { display: inline-block; max-width: min(100%, 1080px); background: rgba(8, 8, 10, 0.82); color: #fff; border-radius: 10px; padding: 6px 16px 8px; box-shadow: 0 3px 14px rgba(0, 0, 0, 0.4); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; pointer-events: auto; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.subtitles[data-custom="true"] .box { position: absolute; max-width: calc(100% - 16px); margin: 0; }
+.box.dragging { cursor: grabbing; }
+.original { font-weight: 500; opacity: 0.72; color: inherit; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.translation { font-weight: 700; line-height: 1.45; white-space: pre-wrap; }
+.box[data-bilingual="true"] .translation { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.box[data-bilingual="false"] .translation { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.sync-indicator { position: absolute; left: 50%; top: 18px; transform: translateX(-50%); z-index: 7; padding: 5px 10px; border-radius: 999px; background: rgba(15, 15, 18, 0.9); color: #fff; border: 1px solid rgba(255, 255, 255, 0.18); box-shadow: 0 3px 12px rgba(0, 0, 0, 0.45); font-size: 12px; font-weight: 600; line-height: 1.3; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity 0.25s ease; }
+.sync-indicator.show { opacity: 1; }
 .badge { position: absolute; top: 14px; right: 14px; max-width: min(76%, 680px); display: none; align-items: flex-start; gap: 8px; padding: 8px 12px; border-radius: 9px; background: rgba(15, 15, 18, 0.9); color: #f1f1f1; font-size: 13px; line-height: 1.4; box-shadow: 0 2px 12px rgba(0, 0, 0, 0.4); }
 .badge[data-kind="error"] { background: rgba(105, 24, 24, 0.95); color: #fff; }
 .badge .dot { flex: none; width: 8px; height: 8px; margin-top: 4px; border-radius: 50%; background: #3ea6ff; animation: ytst-pulse 1.2s ease-in-out infinite; }
@@ -79,8 +99,9 @@
 :host([data-layout="miniplayer"]) .prompt p { font-size: 12px; margin-bottom: 8px; }
 :host([data-layout="miniplayer"]) .notice { top: 6px; left: 6px; width: min(340px, calc(100% - 12px)); padding: 8px 9px; font-size: 11.5px; }
 :host([data-layout="miniplayer"]) .notice-action { font-size: 11px; }
+:host([data-layout="miniplayer"]) .sync-indicator { top: 6px; padding: 3px 8px; font-size: 10.5px; }
 @media (prefers-reduced-motion: reduce) {
-  .subtitles, .progress i { transition: none; }
+  .subtitles, .progress i, .sync-indicator { transition: none; }
   .badge .dot { animation: none; }
 }
 `;
@@ -117,6 +138,10 @@
     generationAutoRetries: 0,
     contextInvalidated: false,
     hadValidContext: false,
+    syncOffset: 0,
+    drag: null,
+    syncIndicatorTimer: null,
+    syncIndicatorToken: 0,
   };
 
   // ------------------------------------------------------------------ small helpers
@@ -127,14 +152,10 @@
     return String(value ?? "").replace(/\s+/g, " ").trim();
   }
 
-  // Backend translations may carry up to two display lines; keep those breaks
-  // instead of flattening them like cue source text.
+  // Keep up to three explicit display lines from the backend; the renderer applies
+  // the per-mode limit (2 for translated-only, 1 + 3 for bilingual = max 4 total).
   function normalizeDisplayText(value) {
-    const lines = String(value ?? "")
-      .split(/\r?\n/)
-      .map((line) => line.replace(/\s+/g, " ").trim())
-      .filter(Boolean);
-    return lines.slice(0, 2).join("\n");
+    return splitSubtitleLines(value, 3).join("\n");
   }
 
   function languageInfo(code) {
@@ -143,17 +164,11 @@
   }
 
   function normalizeSettings(raw) {
-    const base = String(raw.targetLang || "").toLowerCase().replace("_", "-").split("-")[0];
+    const input = raw && typeof raw === "object" ? raw : {};
+    const normalized = normalizeCommonSettings(input);
+    const base = String(input.targetLang || "").toLowerCase().replace("_", "-").split("-")[0];
     const targetLang = LANGUAGES[base] ? base : DEFAULT_SETTINGS.targetLang;
-    let fontSize = Number(raw.fontSize);
-    if (!Number.isFinite(fontSize)) fontSize = DEFAULT_SETTINGS.fontSize;
-    fontSize = Math.max(14, Math.min(52, Math.round(fontSize)));
-    return {
-      enabled: raw.enabled !== false,
-      targetLang,
-      fontSize,
-      displayMode: raw.displayMode === "both" ? "both" : "translated",
-    };
+    return { ...normalized, targetLang };
   }
 
   function isTopFrame() {
@@ -979,19 +994,32 @@
     return el;
   }
 
+  function localFontFaceCss() {
+    try {
+      if (typeof chrome !== "undefined" && chrome && chrome.runtime && typeof chrome.runtime.getURL === "function") {
+        const url = chrome.runtime.getURL("fonts/Vazirmatn-Variable.woff2");
+        return `@font-face { font-family: "Vazirmatn"; src: url("${url}") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }\n`;
+      }
+    } catch (_err) {
+      /* fall back to system fonts */
+    }
+    return "";
+  }
+
   function buildUi() {
     const host = document.createElement("div");
     host.id = "ytst-host";
     host.style.cssText = "position:absolute; inset:0; width:100%; height:100%; pointer-events:none; z-index:65; display:block;";
     const root = host.attachShadow({ mode: "open" });
     const style = document.createElement("style");
-    style.textContent = CSS_TEXT;
+    style.textContent = localFontFaceCss() + CSS_TEXT;
     const stage = mk("div", { class: "stage" });
 
     const original = mk("div", { class: "original", dir: "auto" });
     const translation = mk("div", { class: "translation", dir: "rtl" });
-    const box = mk("div", { class: "box", dir: "rtl" }, original, translation);
-    const subtitles = mk("div", { class: "subtitles" }, box);
+    const box = mk("div", { class: "box", dir: "rtl", "data-bilingual": "false" }, original, translation);
+    const subtitles = mk("div", { class: "subtitles", "data-custom": "false" }, box);
+    const syncIndicator = mk("div", { class: "sync-indicator", role: "status", "aria-live": "polite", "aria-atomic": "true" });
 
     const badgeDot = mk("span", { class: "dot" });
     const badgeText = mk("span", { class: "badge-text" });
@@ -1024,8 +1052,10 @@
       noticeActions
     );
 
-    stage.append(subtitles, badge, notice, prompt);
+    stage.append(subtitles, syncIndicator, badge, notice, prompt);
     root.append(style, stage);
+
+    bindSubtitleInteractions(box);
 
     primaryBtn.addEventListener("click", () => {
       const fn = state.promptState && state.promptState.primary;
@@ -1048,7 +1078,7 @@
 
     state.host = host;
     state.ui = {
-      host, root, stage, subtitles, box, original, translation,
+      host, root, stage, subtitles, box, original, translation, syncIndicator,
       badge, badgeDot, badgeText,
       notice, noticeTitle, noticeClose, noticeText, noticeAction, noticeActions,
       prompt, promptTitle, promptText, promptMeta, promptStatus, promptPercent, progress, progressFill, actions, secondaryBtn, primaryBtn,
@@ -1265,26 +1295,305 @@
     });
   }
 
-  function updateSubtitlePlacement(video, container) {
+  function readPlayerMetrics(player) {
+    const rect = player && typeof player.getBoundingClientRect === "function" ? player.getBoundingClientRect() : null;
+    const width = (player && player.clientWidth) || (rect && rect.width) || 640;
+    const height = (player && player.clientHeight) || (rect && rect.height) || 360;
+    return {
+      rect,
+      width,
+      height,
+      layout: detectPlayerLayout(player),
+      controlsVisible: arePlayerControlsShowing(player),
+    };
+  }
+
+  function applyCustomSubtitlePlacement(placement) {
+    const ui = state.ui;
+    if (!ui || !placement) return;
+    ui.subtitles.dataset.custom = "true";
+    ui.subtitles.style.top = "0px";
+    ui.subtitles.style.bottom = "0px";
+    ui.subtitles.style.padding = "0";
+    ui.box.style.position = "absolute";
+    ui.box.style.left = `${placement.leftPx}px`;
+    ui.box.style.top = `${placement.topPx}px`;
+    ui.box.style.transform = "translate(-50%, -50%)";
+  }
+
+  function applyDefaultSubtitlePlacement(bottom) {
+    const ui = state.ui;
+    if (!ui) return;
+    ui.subtitles.dataset.custom = "false";
+    ui.subtitles.style.top = "";
+    ui.subtitles.style.bottom = `${bottom}px`;
+    ui.subtitles.style.padding = "";
+    ui.box.style.position = "";
+    ui.box.style.left = "";
+    ui.box.style.top = "";
+    ui.box.style.transform = "";
+  }
+
+  function updateSubtitlePlacement(video, container, force = false) {
     const ui = state.ui;
     if (!ui) return;
     const now = typeof performance !== "undefined" && typeof performance.now === "function"
       ? performance.now()
       : Date.now();
-    if (state.placementCheckedAt && now - state.placementCheckedAt < 100) return;
+    if (!force && state.placementCheckedAt && now - state.placementCheckedAt < 100) return;
     state.placementCheckedAt = now;
     const player = container || getPlayerContainer(video);
     if (!player) return;
-    const rect = typeof player.getBoundingClientRect === "function" ? player.getBoundingClientRect() : null;
-    const height = player.clientHeight || (rect && rect.height) || 360;
-    const layout = detectPlayerLayout(player);
-    const controlsVisible = arePlayerControlsShowing(player);
-    const bottom = computeSubtitleBottomPx({ playerHeight: height, controlsVisible, layout });
-    if (state.host && state.host.dataset.layout !== layout) state.host.dataset.layout = layout;
-    const key = `${bottom}`;
-    if (state.placementKey === key) return;
+    const metrics = readPlayerMetrics(player);
+    if (state.host && state.host.dataset.layout !== metrics.layout) {
+      state.host.dataset.layout = metrics.layout;
+    }
+    const position =
+      state.drag && state.drag.position
+        ? state.drag.position
+        : state.settings.subtitlePosition;
+    if (position) {
+      let boxRect = null;
+      try {
+        boxRect = typeof ui.box.getBoundingClientRect === "function" ? ui.box.getBoundingClientRect() : null;
+      } catch (_err) {
+        boxRect = null;
+      }
+      let boxWidth = boxRect && boxRect.width > 0 ? boxRect.width : 0;
+      let boxHeight = boxRect && boxRect.height > 0 ? boxRect.height : 0;
+      if (!boxWidth) boxWidth = Math.min(Math.max(160, metrics.width - 16), 360);
+      if (!boxHeight) boxHeight = 64;
+      const placement = resolveSubtitlePlacement({
+        position,
+        playerWidth: metrics.width,
+        playerHeight: metrics.height,
+        boxWidth,
+        boxHeight,
+        controlsVisible: metrics.controlsVisible,
+        layout: metrics.layout,
+      });
+      if (!placement) return;
+      const key = `custom|${metrics.layout}|${metrics.controlsVisible ? 1 : 0}|${Math.round(metrics.width)}|${Math.round(metrics.height)}|${Math.round(boxWidth)}|${Math.round(boxHeight)}|${position.x}|${position.y}`;
+      if (state.placementKey === key && !force) return;
+      state.placementKey = key;
+      applyCustomSubtitlePlacement(placement);
+      return;
+    }
+    const bottom = computeSubtitleBottomPx({
+      playerHeight: metrics.height,
+      controlsVisible: metrics.controlsVisible,
+      layout: metrics.layout,
+    });
+    const key = `default|${metrics.layout}|${metrics.controlsVisible ? 1 : 0}|${bottom}`;
+    if (state.placementKey === key && !force) return;
     state.placementKey = key;
-    ui.subtitles.style.bottom = `${bottom}px`;
+    applyDefaultSubtitlePlacement(bottom);
+  }
+
+  function bindSubtitleInteractions(box) {
+    const stopPlayerClick = (event) => {
+      event.stopPropagation();
+    };
+    box.addEventListener("mousedown", stopPlayerClick);
+    box.addEventListener("click", stopPlayerClick);
+    box.addEventListener("pointerdown", onSubtitlePointerDown);
+    box.addEventListener("pointermove", onSubtitlePointerMove);
+    box.addEventListener("pointerup", onSubtitlePointerUp);
+    box.addEventListener("pointercancel", onSubtitlePointerCancel);
+    box.addEventListener("dblclick", onSubtitleDoubleClick);
+  }
+
+  function onSubtitlePointerDown(event) {
+    event.stopPropagation();
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    if (!state.videoId || !state.settings.enabled || state.drag) return;
+    const player = getPlayerContainer(state.video);
+    const box = state.ui && state.ui.box;
+    if (!player || !box) return;
+    const playerRect = typeof player.getBoundingClientRect === "function" ? player.getBoundingClientRect() : null;
+    const boxRect = typeof box.getBoundingClientRect === "function" ? box.getBoundingClientRect() : null;
+    if (!playerRect || !boxRect || !playerRect.width || !playerRect.height) return;
+    state.drag = {
+      pointerId: event.pointerId,
+      startPointerX: event.clientX,
+      startPointerY: event.clientY,
+      startCenterX: boxRect.left + boxRect.width / 2 - playerRect.left,
+      startCenterY: boxRect.top + boxRect.height / 2 - playerRect.top,
+      boxWidth: boxRect.width,
+      boxHeight: boxRect.height,
+      position: state.settings.subtitlePosition,
+      moved: false,
+    };
+    box.classList.add("dragging");
+    try {
+      if (typeof box.setPointerCapture === "function") box.setPointerCapture(event.pointerId);
+    } catch (_err) {
+      /* pointer capture is best-effort */
+    }
+  }
+
+  function onSubtitlePointerMove(event) {
+    const drag = state.drag;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    event.stopPropagation();
+    const dx = event.clientX - drag.startPointerX;
+    const dy = event.clientY - drag.startPointerY;
+    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+    drag.moved = true;
+    if (typeof event.preventDefault === "function") event.preventDefault();
+    const player = getPlayerContainer(state.video);
+    if (!player) return;
+    const metrics = readPlayerMetrics(player);
+    const moved = computeDraggedSubtitlePosition({
+      startCenterX: drag.startCenterX,
+      startCenterY: drag.startCenterY,
+      deltaX: dx,
+      deltaY: dy,
+      playerWidth: metrics.width,
+      playerHeight: metrics.height,
+      boxWidth: drag.boxWidth,
+      boxHeight: drag.boxHeight,
+      controlsVisible: metrics.controlsVisible,
+      layout: metrics.layout,
+    });
+    drag.position = moved.position;
+    state.placementKey = null;
+    applyCustomSubtitlePlacement(moved.placement);
+  }
+
+  function finishSubtitleDrag(event, cancelled) {
+    const drag = state.drag;
+    if (!drag) return;
+    if (event && event.pointerId !== undefined && event.pointerId !== drag.pointerId) return;
+    if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+    const box = state.ui && state.ui.box;
+    if (box) {
+      box.classList.remove("dragging");
+      try {
+        if (typeof box.releasePointerCapture === "function" && event && event.pointerId !== undefined) {
+          box.releasePointerCapture(event.pointerId);
+        }
+      } catch (_err) {
+        /* pointer capture is best-effort */
+      }
+    }
+    state.drag = null;
+    if (!cancelled && drag.moved && drag.position) {
+      updateSyncSettings({ subtitlePosition: drag.position });
+    } else {
+      state.placementKey = null;
+      updateSubtitlePlacement(state.video, getPlayerContainer(state.video), true);
+    }
+  }
+
+  function onSubtitlePointerUp(event) {
+    finishSubtitleDrag(event, false);
+  }
+
+  function onSubtitlePointerCancel(event) {
+    finishSubtitleDrag(event, true);
+  }
+
+  function onSubtitleDoubleClick(event) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (state.drag) return;
+    updateSyncSettings({ subtitlePosition: null });
+  }
+
+  function hideSyncIndicator() {
+    if (state.syncIndicatorTimer) {
+      clearTimeout(state.syncIndicatorTimer);
+      state.syncIndicatorTimer = null;
+    }
+    state.syncIndicatorToken += 1;
+    if (state.ui && state.ui.syncIndicator) state.ui.syncIndicator.classList.remove("show");
+  }
+
+  function showSyncIndicator(offset) {
+    const ui = state.ui;
+    if (!ui || !ui.syncIndicator) return;
+    if (state.syncIndicatorTimer) clearTimeout(state.syncIndicatorTimer);
+    const token = ++state.syncIndicatorToken;
+    ui.syncIndicator.textContent = formatSyncOffset(offset);
+    ui.syncIndicator.classList.add("show");
+    state.syncIndicatorTimer = setTimeout(() => {
+      if (token !== state.syncIndicatorToken) return;
+      state.syncIndicatorTimer = null;
+      if (state.ui && state.ui.syncIndicator) state.ui.syncIndicator.classList.remove("show");
+    }, 1500);
+  }
+
+  function saveSyncOffset(videoId, offset) {
+    const key = syncOffsetStorageKey(videoId);
+    try {
+      if (!chromeContextValid() || !chrome.storage || !chrome.storage.local) return;
+      const pending = offset === 0
+        ? chrome.storage.local.remove(key)
+        : chrome.storage.local.set({ [key]: offset });
+      if (pending && typeof pending.catch === "function") pending.catch(() => {});
+    } catch (_err) {
+      /* extension context invalidated; keep in-memory offset */
+    }
+  }
+
+  async function loadSyncOffset(videoId, gen) {
+    const key = syncOffsetStorageKey(videoId);
+    let raw = null;
+    try {
+      if (chromeContextValid() && chrome.storage && chrome.storage.local) {
+        const saved = await chrome.storage.local.get(key);
+        raw = saved ? saved[key] : null;
+      }
+    } catch (_err) {
+      raw = null;
+    }
+    if (gen !== state.generation || state.videoId !== videoId) return;
+    const offset = normalizeSyncOffset(raw);
+    if (offset === state.syncOffset) return;
+    state.syncOffset = offset;
+    state.renderKey = null;
+    if (state.video) renderAt(state.video.currentTime || 0);
+  }
+
+  function adjustSyncOffsetBy(delta) {
+    if (!state.videoId) return;
+    const next = adjustSyncOffset(state.syncOffset, delta);
+    state.syncOffset = next;
+    state.renderKey = null;
+    saveSyncOffset(state.videoId, next);
+    if (state.video) renderAt(state.video.currentTime || 0);
+    showSyncIndicator(next);
+  }
+
+  function handleShortcutKeydown(event) {
+    if (state.contextInvalidated) return;
+    let editable = isEditableTarget(event.target);
+    if (!editable && typeof event.composedPath === "function") {
+      try {
+        editable = event.composedPath().some((node) => isEditableTarget(node));
+      } catch (_err) {
+        editable = false;
+      }
+    }
+    const action = matchShortcut(event, {
+      shortcutsEnabled: state.settings.shortcutsEnabled,
+      watchPage: Boolean(getVideoIdFromUrl()),
+      editable,
+    });
+    if (!action) return;
+    if (typeof event.preventDefault === "function") event.preventDefault();
+    if (typeof event.stopPropagation === "function") event.stopPropagation();
+    if (typeof event.stopImmediatePropagation === "function") event.stopImmediatePropagation();
+    if (action === SHORTCUT_ACTIONS.toggleSubtitles) {
+      updateSyncSettings({ enabled: !state.settings.enabled });
+    } else if (action === SHORTCUT_ACTIONS.toggleBilingual) {
+      updateSyncSettings({ displayMode: state.settings.displayMode === "both" ? "translated" : "both" });
+    } else if (action === SHORTCUT_ACTIONS.offsetDown) {
+      adjustSyncOffsetBy(-SYNC_OFFSET_STEP);
+    } else if (action === SHORTCUT_ACTIONS.offsetUp) {
+      adjustSyncOffsetBy(SYNC_OFFSET_STEP);
+    }
   }
 
   function ensureHost(video) {
@@ -1723,11 +2032,21 @@
 
   function applySubtitleStyle() {
     const ui = state.ui;
-    const size = state.settings.fontSize;
+    if (!ui) return;
+    const visual = computeSubtitleVisualStyle(state.settings);
     const rtl = languageInfo(state.settings.targetLang).rtl;
-    ui.box.style.fontSize = `${size}px`;
-    ui.original.style.fontSize = `${Math.max(12, Math.round(size * 0.62))}px`;
+    ui.box.style.fontSize = `${visual.fontSizePx}px`;
+    ui.box.style.color = visual.textColor;
+    ui.box.style.backgroundColor = visual.backgroundRgba;
     ui.box.setAttribute("dir", rtl ? "rtl" : "ltr");
+    ui.box.setAttribute("data-bilingual", state.settings.displayMode === "both" ? "true" : "false");
+    ui.original.style.fontSize = `${visual.originalFontSizePx}px`;
+    ui.original.style.opacity = String(visual.originalOpacity);
+    ui.original.style.fontWeight = String(visual.originalWeight);
+    ui.original.style.textShadow = visual.textShadow;
+    ui.original.setAttribute("dir", "auto");
+    ui.translation.style.fontWeight = String(visual.translationWeight);
+    ui.translation.style.textShadow = visual.textShadow;
     ui.translation.setAttribute("dir", rtl ? "rtl" : "ltr");
   }
 
@@ -1765,7 +2084,8 @@
     const player = (state.host && state.host.parentElement) || getPlayerContainer(state.video);
     const adPlaying = isAdShowing(player);
     const t = Number.isFinite(time) ? time : 0;
-    const cue = !adPlaying && state.sourceCues.length ? cueAt(state.sourceCues, t) : null;
+    const lookupTime = subtitleLookupTime(t, state.syncOffset);
+    const cue = !adPlaying && state.sourceCues.length ? cueAt(state.sourceCues, lookupTime) : null;
 
     let originalText = "";
     let translatedText = "";
@@ -1773,8 +2093,13 @@
       originalText = state.sourceKind === "generated_translated" ? "" : cue.text || "";
       translatedText = state.translated.has(cue.id) ? normalizeDisplayText(state.translated.get(cue.id)) : "";
     }
-    const showOriginal = state.settings.displayMode === "both" && originalText !== "";
-    const showTranslated = translatedText !== "";
+    const content = prepareSubtitleText({
+      displayMode: state.settings.displayMode,
+      original: originalText,
+      translated: translatedText,
+    });
+    const showOriginal = state.settings.displayMode === "both" && content.original !== "";
+    const showTranslated = content.translated !== "";
 
     if (!cue || (!showOriginal && !showTranslated)) {
       if (state.renderKey !== "hidden") {
@@ -1784,17 +2109,33 @@
       return;
     }
 
-    const key = [cue.id, showOriginal ? 1 : 0, showTranslated ? 1 : 0, originalText, translatedText, state.settings.fontSize, state.settings.targetLang, state.settings.displayMode].join("|");
+    const key = [
+      cue.id,
+      showOriginal ? 1 : 0,
+      showTranslated ? 1 : 0,
+      content.original,
+      content.translated,
+      state.settings.fontSize,
+      state.settings.targetLang,
+      state.settings.displayMode,
+      state.settings.textColor,
+      state.settings.backgroundOpacity,
+      state.settings.textOutline ? 1 : 0,
+      state.settings.bold ? 1 : 0,
+    ].join("|");
     if (key === state.renderKey) return;
     state.renderKey = key;
 
     applySubtitleStyle();
-    ui.original.textContent = originalText;
-    ui.translation.textContent = translatedText;
-    ui.original.style.display = showOriginal ? "block" : "none";
-    ui.translation.style.display = showTranslated ? "block" : "none";
+    ui.original.textContent = content.original;
+    ui.translation.textContent = content.translated;
+    ui.original.style.display = showOriginal ? "" : "none";
+    ui.translation.style.display = showTranslated ? "" : "none";
     ui.original.style.marginBottom = showOriginal && showTranslated ? "2px" : "0";
     ui.subtitles.style.display = "flex";
+    state.placementKey = null;
+    state.placementCheckedAt = 0;
+    updateSubtitlePlacement(state.video, player, true);
   }
 
   function renderTick() {
@@ -1840,11 +2181,15 @@
     state.playerInfoError = null;
     state.lastGenerationOptions = null;
     state.generationAutoRetries = 0;
+    state.syncOffset = 0;
+    state.drag = null;
+    hideSyncIndicator();
     capturedTimedtext.length = 0;
     if (state.ui) {
       state.ui.subtitles.style.display = "none";
       state.ui.prompt.style.display = "none";
       state.ui.badge.style.display = "none";
+      if (state.ui.box) state.ui.box.classList.remove("dragging");
     }
   }
 
@@ -2406,6 +2751,7 @@
 
     setMode("loading");
     setBadge("Loading subtitles…");
+    loadSyncOffset(videoId, gen);
 
     const video = await waitForVideo(gen);
     if (isStale(gen)) return;
@@ -2746,12 +3092,26 @@
   }
 
   function onStorageChanged(changes, area) {
+    if (area === "local") {
+      if (state.videoId && changes) {
+        const key = syncOffsetStorageKey(state.videoId);
+        if (Object.prototype.hasOwnProperty.call(changes, key)) {
+          const next = normalizeSyncOffset(changes[key].newValue);
+          if (next !== state.syncOffset) {
+            state.syncOffset = next;
+            state.renderKey = null;
+            if (state.video) renderAt(state.video.currentTime || 0);
+          }
+        }
+      }
+      return;
+    }
     if (area !== "sync") return;
     const prev = { ...state.settings };
     const raw = { ...state.settings };
     let touched = false;
     for (const key of Object.keys(DEFAULT_SETTINGS)) {
-      if (Object.prototype.hasOwnProperty.call(changes, key)) {
+      if (changes && Object.prototype.hasOwnProperty.call(changes, key)) {
         raw[key] = changes[key].newValue;
         touched = true;
       }
@@ -2763,6 +3123,23 @@
     handleSettingsChanged(prev);
   }
 
+  function updateSyncSettings(partial) {
+    if (!partial || typeof partial !== "object") return;
+    const prev = { ...state.settings };
+    const next = normalizeSettings({ ...state.settings, ...partial });
+    if (JSON.stringify(next) === JSON.stringify(prev)) return;
+    state.settings = next;
+    handleSettingsChanged(prev);
+    try {
+      if (chromeContextValid() && chrome.storage && chrome.storage.sync) {
+        const pending = chrome.storage.sync.set(partial);
+        if (pending && typeof pending.catch === "function") pending.catch(() => {});
+      }
+    } catch (_err) {
+      /* extension context invalidated; settings still apply in memory */
+    }
+  }
+
   function handleSettingsChanged(prev) {
     if (!state.settings.enabled) {
       state.generation += 1;
@@ -2770,6 +3147,8 @@
       state.renderKey = null;
       state.lastError = null;
       state.warningSeen = new Set();
+      state.drag = null;
+      hideSyncIndicator();
       hideOverlay();
       setMode("off");
       return;
@@ -2806,9 +3185,25 @@
       return;
     }
 
-    // Font size or display mode: just re-render with the same cues and translations.
-    state.renderKey = null;
-    if (state.video) renderAt(state.video.currentTime || 0);
+    const positionChanged =
+      JSON.stringify(prev.subtitlePosition) !== JSON.stringify(state.settings.subtitlePosition);
+    const visualChanged =
+      prev.fontSize !== state.settings.fontSize ||
+      prev.displayMode !== state.settings.displayMode ||
+      prev.textColor !== state.settings.textColor ||
+      prev.backgroundOpacity !== state.settings.backgroundOpacity ||
+      prev.textOutline !== state.settings.textOutline ||
+      prev.bold !== state.settings.bold;
+
+    if (positionChanged) {
+      state.placementKey = null;
+      state.placementCheckedAt = 0;
+      if (state.video) updateSubtitlePlacement(state.video, getPlayerContainer(state.video), true);
+    }
+    if (visualChanged) {
+      state.renderKey = null;
+      if (state.video) renderAt(state.video.currentTime || 0);
+    }
   }
 
   async function boot() {
@@ -2852,6 +3247,7 @@
     document.addEventListener("yt-navigate-finish", onUrlMaybeChanged);
     document.addEventListener("yt-page-data-updated", onUrlMaybeChanged);
     window.addEventListener("popstate", onUrlMaybeChanged);
+    window.addEventListener("keydown", handleShortcutKeydown, true);
     setInterval(onUrlMaybeChanged, 800);
 
     state.lastHref = location.href;

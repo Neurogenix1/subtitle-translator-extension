@@ -1,11 +1,15 @@
 /* Popup: settings + backend status + copyable diagnostics. Settings live in chrome.storage.sync. */
-const DEFAULTS = { enabled: true, targetLang: "fa", fontSize: 26, displayMode: "translated" };
+const Controls = globalThis.YTSTSubtitleControls;
+const I18n = globalThis.YTSTPopupI18n;
 const Errors = globalThis.YTSTErrors;
+const DEFAULTS = { ...Controls.DEFAULT_SETTINGS, popupLang: null };
 let catalogue = Errors ? Errors.FALLBACK_CATALOGUE : null;
 let currentHealth = null;
 let currentHealthError = null;
 let currentConfig = null;
 let lastCaptionStatus = null;
+let currentLang = "en";
+let healthView = { state: "checking", kind: "checking" };
 
 const LANG_SAMPLES = {
   fa: { rtl: true, text: "هیچ‌وقت رهایت نمی‌کنم" },
@@ -23,10 +27,19 @@ const LANG_SAMPLES = {
 };
 
 const els = {
+  popupLang: document.getElementById("popupLang"),
   enabled: document.getElementById("enabled"),
   targetLang: document.getElementById("targetLang"),
   fontSize: document.getElementById("fontSize"),
   fontSizeValue: document.getElementById("fontSizeValue"),
+  textColor: document.getElementById("textColor"),
+  textColorValue: document.getElementById("textColorValue"),
+  backgroundOpacity: document.getElementById("backgroundOpacity"),
+  backgroundOpacityValue: document.getElementById("backgroundOpacityValue"),
+  textOutline: document.getElementById("textOutline"),
+  bold: document.getElementById("bold"),
+  shortcutsEnabled: document.getElementById("shortcutsEnabled"),
+  resetDefaults: document.getElementById("resetDefaults"),
   modeRadios: Array.from(document.querySelectorAll('input[name="displayMode"]')),
   previewBox: document.getElementById("previewBox"),
   previewOriginal: document.getElementById("previewOriginal"),
@@ -38,15 +51,13 @@ const els = {
   copyDiagnostics: document.getElementById("copyDiagnostics"),
 };
 
-function normalizeLang(value) {
-  const base = String(value || "").toLowerCase().replace("_", "-").split("-")[0];
-  return Object.prototype.hasOwnProperty.call(LANG_SAMPLES, base) ? base : DEFAULTS.targetLang;
+function t(key, vars) {
+  return I18n.translatePopup(currentLang, key, vars);
 }
 
-function normalizeFontSize(value) {
-  const size = Number(value);
-  if (!Number.isFinite(size)) return DEFAULTS.fontSize;
-  return Math.max(16, Math.min(44, Math.round(size / 2) * 2));
+function normalizeTargetLang(value) {
+  const base = String(value || "").toLowerCase().replace("_", "-").split("-")[0];
+  return Object.prototype.hasOwnProperty.call(LANG_SAMPLES, base) ? base : DEFAULTS.targetLang;
 }
 
 function currentMode() {
@@ -54,15 +65,13 @@ function currentMode() {
   return checked ? checked.value : "translated";
 }
 
-function uiStrings() {
-  return Errors ? Errors.uiStrings(catalogue, "en") : { copyDiagnostics: "Copy diagnostics", copied: "Copied" };
-}
-
 function errorInfo(code, opts = {}) {
-  if (!Errors) return { code: code || "unknown_error", message: String(opts.message || "Request failed.") };
+  if (!Errors) {
+    return { code: code || "unknown_error", message: String(opts.message || t("statusError")) };
+  }
   return Errors.localizeError(code, {
     catalogue,
-    lang: "en",
+    lang: currentLang,
     variant: opts.variant || null,
     status: opts.status,
     rawCode: opts.rawCode || null,
@@ -85,15 +94,33 @@ async function loadCatalogue() {
 }
 
 function renderPreview() {
-  const lang = normalizeLang(els.targetLang.value);
+  const lang = normalizeTargetLang(els.targetLang.value);
   const sample = LANG_SAMPLES[lang] || LANG_SAMPLES.fa;
-  const size = normalizeFontSize(els.fontSize.value);
-  els.fontSizeValue.textContent = `${size}px`;
+  const visual = Controls.computeSubtitleVisualStyle({
+    fontSize: els.fontSize.value,
+    textColor: els.textColor.value,
+    backgroundOpacity: els.backgroundOpacity.value,
+    textOutline: els.textOutline.checked,
+    bold: els.bold.checked,
+  });
+  const bilingual = currentMode() === "both";
+  els.fontSizeValue.textContent = `${visual.fontSizePx}px`;
+  els.textColorValue.textContent = visual.textColor;
+  els.backgroundOpacityValue.textContent = `${visual.backgroundOpacity}%`;
   els.previewBox.setAttribute("dir", sample.rtl ? "rtl" : "ltr");
+  els.previewBox.dataset.bilingual = bilingual ? "true" : "false";
+  els.previewBox.style.fontSize = `${visual.fontSizePx}px`;
+  els.previewBox.style.color = visual.textColor;
+  els.previewBox.style.backgroundColor = visual.backgroundRgba;
+  els.previewOriginal.style.display = bilingual ? "" : "none";
+  els.previewOriginal.style.fontSize = `${visual.originalFontSizePx}px`;
+  els.previewOriginal.style.fontWeight = String(visual.originalWeight);
+  els.previewOriginal.style.opacity = String(visual.originalOpacity);
+  els.previewOriginal.style.textShadow = visual.textShadow;
+  els.previewTranslated.style.fontWeight = String(visual.translationWeight);
+  els.previewTranslated.style.textShadow = visual.textShadow;
   els.previewTranslated.setAttribute("dir", sample.rtl ? "rtl" : "ltr");
   els.previewTranslated.textContent = sample.text;
-  els.previewBox.style.fontSize = `${size}px`;
-  els.previewOriginal.style.display = currentMode() === "both" ? "block" : "none";
   const translatedSample = lang === "fa" || lang === "ar" || lang === "he" || lang === "ur" || lang === "hi";
   els.previewOriginal.textContent = translatedSample ? "Never gonna give you up" : "هرگز تو را ناامید نمی‌کنم";
   els.previewOriginal.setAttribute("dir", "auto");
@@ -101,15 +128,43 @@ function renderPreview() {
 
 function save(partial) {
   try {
-    chrome.storage.sync.set(partial).catch(() => {});
+    const pending = chrome.storage.sync.set(partial);
+    if (pending && typeof pending.catch === "function") pending.catch(() => {});
   } catch (_err) {
     /* ignore storage errors in popup */
   }
 }
 
-function setStatus(state, text) {
-  els.status.dataset.state = state;
+function renderHealthStatus() {
+  const view = healthView || { state: "checking", kind: "checking" };
+  let text = "";
+  if (view.kind === "ready") {
+    text = t("statusBackendReady", {
+      translateModel: view.translateModel || "",
+      sttModel: view.sttModel || "",
+    });
+  } else if (view.kind === "noKey") {
+    text = errorInfo("provider_auth").message;
+  } else if (view.kind === "modelMissing") {
+    text = errorInfo("model_not_found").message;
+  } else if (view.kind === "offline") {
+    const info = errorInfo(view.code || "backend_unreachable", {
+      variant: view.variant || null,
+      status: view.status,
+    });
+    text = info.code === "backend_unreachable"
+      ? `${info.message} ${t("statusStartBackendHint")}`
+      : info.message;
+  } else {
+    text = t("statusChecking");
+  }
+  els.status.dataset.state = view.state || "checking";
   els.statusText.textContent = text;
+}
+
+function setHealthView(state, kind, extra = {}) {
+  healthView = { state, kind, ...extra };
+  renderHealthStatus();
 }
 
 function renderCaptionStatus(status) {
@@ -119,64 +174,88 @@ function renderCaptionStatus(status) {
     els.captionBadge.textContent = badge;
   };
   if (!status || !status.mode) {
-    set("Open a YouTube video to see the caption source.", "none", "—");
+    set(t("captionOpenVideo"), "none", "—");
     return;
   }
   const errCode = status.errorCode || (status.error && status.error.code);
   if (errCode) {
     const variant = status.error && status.error.variant;
     const info = errorInfo(errCode, { variant });
-    set(`${info.message} [${info.code}]`, "error", "ERROR");
+    set(t("captionErrorWithCode", { message: info.message, code: info.code }), "error", t("badgeError"));
     return;
   }
   if (status.contextInvalidated) {
     const info = errorInfo("extension_context_invalidated");
-    set(`${info.message} [${info.code}]`, "error", "ERROR");
+    set(t("captionErrorWithCode", { message: info.message, code: info.code }), "error", t("badgeError"));
     return;
   }
   if (status.mode === "prompt") {
-    set("No captions found — generation offered", "none", "NONE");
+    set(t("statusNoCaptionsPrompt"), "none", t("badgeNone"));
     return;
   }
   if (status.mode === "dismissed") {
-    set("No captions — generation declined", "none", "NONE");
+    set(t("statusNoCaptionsDeclined"), "none", t("badgeNone"));
     return;
   }
   if (status.mode === "generating") {
-    set("Generating subtitles (Whisper)…", "generated", "GEN");
+    set(t("statusGenerating"), "generated", t("badgeGen"));
     return;
   }
   if (status.mode === "prompt_error") {
-    set("Subtitle generation failed", "error", "ERROR");
+    set(t("statusPromptError"), "error", t("badgeError"));
     return;
   }
   if (status.mode === "error") {
-    set("Caption detection failed on this page", "error", "ERROR");
+    set(t("statusError"), "error", t("badgeError"));
     return;
   }
   if (status.mode === "unsupported") {
-    set("Live streams and premieres are not supported", "none", "LIVE");
+    set(t("statusUnsupported"), "none", t("badgeLive"));
     return;
   }
   if (status.mode === "off") {
-    set("Extension is turned off", "none", "OFF");
+    set(t("statusOff"), "none", t("badgeOff"));
     return;
   }
   if (status.mode === "loading" || !status.caption) {
-    set("Detecting captions…", "none", "…");
+    set(t("statusDetecting"), "none", t("badgePending"));
     return;
   }
   const caption = status.caption;
   const lang = caption.lang ? ` (${caption.lang})` : "";
   if (caption.strategy === "generated") {
-    set("Generated subtitles (Whisper)", "generated", "GEN");
+    set(t("statusGenerated"), "generated", t("badgeGen"));
   } else if (caption.auto === true) {
-    set(`Auto-generated captions${lang}`, "auto", "AUTO");
+    set(t("statusAutoCaptions", { lang }), "auto", t("badgeAuto"));
   } else if (caption.strategy === "transcript-dom") {
-    set(`Transcript panel${lang}`, "transcript", "TRANSCRIPT");
+    set(t("statusTranscriptPanel", { lang }), "transcript", t("badgeTranscript"));
   } else {
-    set(`Manual captions${lang}`, "manual", "CC");
+    set(t("statusManualCaptions", { lang }), "manual", t("badgeCc"));
   }
+}
+
+function applyLanguage(lang) {
+  currentLang = I18n.normalizeLang(lang) || "en";
+  document.documentElement.lang = currentLang;
+  document.documentElement.dir = I18n.popupDirection(currentLang);
+  document.title = t("title");
+  document.querySelectorAll("[data-i18n]").forEach((el) => {
+    el.textContent = t(el.getAttribute("data-i18n"));
+  });
+  document.querySelectorAll("[data-i18n-aria-label]").forEach((el) => {
+    el.setAttribute("aria-label", t(el.getAttribute("data-i18n-aria-label")));
+  });
+  document.querySelectorAll("[data-i18n-title]").forEach((el) => {
+    el.setAttribute("title", t(el.getAttribute("data-i18n-title")));
+  });
+  if (els.popupLang) els.popupLang.value = currentLang;
+  if (els.copyDiagnostics && !els.copyDiagnostics.disabled) {
+    els.copyDiagnostics.dataset.copied = "false";
+    els.copyDiagnostics.textContent = t("copyDiagnostics");
+  }
+  renderHealthStatus();
+  renderCaptionStatus(lastCaptionStatus);
+  renderPreview();
 }
 
 function getActiveTab() {
@@ -249,7 +328,7 @@ function sendMessage(message) {
 }
 
 async function checkHealth() {
-  setStatus("checking", "Checking backend…");
+  setHealthView("checking", "checking");
   const res = await sendMessage({ type: "api", method: "GET", path: "/health", options: { timeoutMs: 4000 } });
   if (!res || !res.ok) {
     const code = Errors ? Errors.normalizeCode((res && res.code) || "backend_unreachable", catalogue) : "backend_unreachable";
@@ -261,22 +340,25 @@ async function checkHealth() {
       status: res && Number.isFinite(Number(res.status)) ? Number(res.status) : 0,
       message: info.message,
     };
-    const text =
-      info.code === "backend_unreachable"
-        ? `${info.message} Start it on 127.0.0.1:8000.`
-        : info.message;
-    setStatus("offline", text);
+    setHealthView("offline", "offline", {
+      code: info.code,
+      variant: info.variant,
+      status: currentHealthError.status,
+    });
     return;
   }
   const health = res.data || {};
   currentHealth = health;
   currentHealthError = null;
   if (health.ready) {
-    setStatus("online", `Backend ready • ${health.translate_model} • ${health.stt_model}`);
+    setHealthView("online", "ready", {
+      translateModel: health.translate_model || "",
+      sttModel: health.stt_model || "",
+    });
   } else if (!health.has_api_key) {
-    setStatus("warn", errorInfo("provider_auth").message);
+    setHealthView("warn", "noKey");
   } else {
-    setStatus("warn", errorInfo("model_not_found").message);
+    setHealthView("warn", "modelMissing");
   }
 }
 
@@ -323,18 +405,20 @@ function manifestVersion() {
 async function readSettings() {
   try {
     const saved = await chrome.storage.sync.get(DEFAULTS);
-    return {
-      enabled: saved.enabled !== false,
-      targetLang: normalizeLang(saved.targetLang),
-      fontSize: normalizeFontSize(saved.fontSize),
-      displayMode: saved.displayMode === "both" ? "both" : "translated",
-    };
+    const normalized = Controls.normalizeSettings(saved);
+    return { ...normalized, targetLang: normalizeTargetLang(normalized.targetLang) };
   } catch (_err) {
     return {
       enabled: els.enabled.checked,
-      targetLang: normalizeLang(els.targetLang.value),
-      fontSize: normalizeFontSize(els.fontSize.value),
+      targetLang: normalizeTargetLang(els.targetLang.value),
+      fontSize: Controls.normalizeFontSize(els.fontSize.value),
+      textColor: Controls.normalizeTextColor(els.textColor.value),
+      backgroundOpacity: Controls.normalizeBackgroundOpacity(els.backgroundOpacity.value),
+      textOutline: els.textOutline.checked,
+      bold: els.bold.checked,
+      shortcutsEnabled: els.shortcutsEnabled.checked,
       displayMode: currentMode(),
+      subtitlePosition: null,
     };
   }
 }
@@ -342,7 +426,6 @@ async function readSettings() {
 async function buildAndCopyDiagnostics() {
   const button = els.copyDiagnostics;
   if (!Errors || !button) return;
-  const strings = uiStrings();
   button.disabled = true;
   const tab = await getActiveTab();
   const isYouTube = !!tab && typeof tab.id === "number" && /^https:\/\/www\.youtube\.com\//.test(tab.url || "");
@@ -422,39 +505,34 @@ async function buildAndCopyDiagnostics() {
   const ok = await copyText(text);
   button.disabled = false;
   button.dataset.copied = ok ? "true" : "false";
-  button.textContent = ok ? strings.copied || "Copied" : "Copy failed";
+  button.textContent = ok ? t("copied") : t("copyFailed");
   if (button._resetTimer) clearTimeout(button._resetTimer);
   button._resetTimer = setTimeout(() => {
     button.dataset.copied = "false";
-    button.textContent = strings.copyDiagnostics || "Copy diagnostics";
+    button.textContent = t("copyDiagnostics");
     button._resetTimer = null;
   }, 1800);
 }
 
-async function init() {
-  if (Errors) catalogue = await loadCatalogue();
-  try {
-    const saved = await chrome.storage.sync.get(DEFAULTS);
-    els.enabled.checked = saved.enabled !== false;
-    els.targetLang.value = normalizeLang(saved.targetLang);
-    els.fontSize.value = String(normalizeFontSize(saved.fontSize));
-    const mode = saved.displayMode === "both" ? "both" : "translated";
-    els.modeRadios.forEach((radio) => {
-      radio.checked = radio.value === mode;
-    });
-  } catch (_err) {
-    els.enabled.checked = DEFAULTS.enabled;
-    els.targetLang.value = DEFAULTS.targetLang;
-    els.fontSize.value = String(DEFAULTS.fontSize);
-    els.modeRadios.forEach((radio) => {
-      radio.checked = radio.value === DEFAULTS.displayMode;
-    });
-  }
-  renderPreview();
+function applySettingsToControls(saved) {
+  const normalized = Controls.normalizeSettings(saved || DEFAULTS);
+  els.enabled.checked = normalized.enabled;
+  els.targetLang.value = normalizeTargetLang(normalized.targetLang);
+  els.fontSize.value = String(normalized.fontSize);
+  els.textColor.value = normalized.textColor;
+  els.backgroundOpacity.value = String(normalized.backgroundOpacity);
+  els.textOutline.checked = normalized.textOutline;
+  els.bold.checked = normalized.bold;
+  els.shortcutsEnabled.checked = normalized.shortcutsEnabled;
+  els.modeRadios.forEach((radio) => {
+    radio.checked = radio.value === normalized.displayMode;
+  });
+}
 
+function bindControls() {
   els.enabled.addEventListener("change", () => save({ enabled: els.enabled.checked }));
   els.targetLang.addEventListener("change", () => {
-    els.targetLang.value = normalizeLang(els.targetLang.value);
+    els.targetLang.value = normalizeTargetLang(els.targetLang.value);
     save({ targetLang: els.targetLang.value });
     renderPreview();
   });
@@ -462,10 +540,33 @@ async function init() {
     renderPreview();
   });
   els.fontSize.addEventListener("change", () => {
-    const size = normalizeFontSize(els.fontSize.value);
+    const size = Controls.normalizeFontSize(els.fontSize.value);
     els.fontSize.value = String(size);
     renderPreview();
     save({ fontSize: size });
+  });
+  els.textColor.addEventListener("input", () => {
+    renderPreview();
+  });
+  els.textColor.addEventListener("change", () => {
+    save({ textColor: Controls.normalizeTextColor(els.textColor.value) });
+  });
+  els.backgroundOpacity.addEventListener("input", () => {
+    renderPreview();
+  });
+  els.backgroundOpacity.addEventListener("change", () => {
+    save({ backgroundOpacity: Controls.normalizeBackgroundOpacity(els.backgroundOpacity.value) });
+  });
+  els.textOutline.addEventListener("change", () => {
+    renderPreview();
+    save({ textOutline: els.textOutline.checked });
+  });
+  els.bold.addEventListener("change", () => {
+    renderPreview();
+    save({ bold: els.bold.checked });
+  });
+  els.shortcutsEnabled.addEventListener("change", () => {
+    save({ shortcutsEnabled: els.shortcutsEnabled.checked });
   });
   els.modeRadios.forEach((radio) => {
     radio.addEventListener("change", () => {
@@ -473,6 +574,27 @@ async function init() {
       save({ displayMode: radio.value });
       renderPreview();
     });
+  });
+  els.resetDefaults.addEventListener("click", () => {
+    const defaults = Controls.STYLE_DEFAULTS;
+    els.fontSize.value = String(defaults.fontSize);
+    els.textColor.value = defaults.textColor;
+    els.backgroundOpacity.value = String(defaults.backgroundOpacity);
+    els.textOutline.checked = defaults.textOutline;
+    els.bold.checked = defaults.bold;
+    renderPreview();
+    save({
+      fontSize: defaults.fontSize,
+      textColor: defaults.textColor,
+      backgroundOpacity: defaults.backgroundOpacity,
+      textOutline: defaults.textOutline,
+      bold: defaults.bold,
+    });
+  });
+  els.popupLang.addEventListener("change", () => {
+    const lang = I18n.normalizeLang(els.popupLang.value) || "en";
+    save({ popupLang: lang });
+    applyLanguage(lang);
   });
   els.status.addEventListener("click", () => {
     checkHealth();
@@ -482,10 +604,27 @@ async function init() {
       buildAndCopyDiagnostics().catch(() => {
         els.copyDiagnostics.disabled = false;
         els.copyDiagnostics.dataset.copied = "false";
-        els.copyDiagnostics.textContent = "Copy failed";
+        els.copyDiagnostics.textContent = t("copyFailed");
       });
     });
   }
+}
+
+async function init() {
+  if (Errors) catalogue = await loadCatalogue();
+  let saved = { ...DEFAULTS };
+  try {
+    saved = (await chrome.storage.sync.get(DEFAULTS)) || { ...DEFAULTS };
+  } catch (_err) {
+    saved = { ...DEFAULTS };
+  }
+  applySettingsToControls(saved);
+  const lang = I18n.resolvePopupLanguage({
+    saved: saved.popupLang,
+    navigatorLanguage: typeof navigator !== "undefined" ? navigator.language : "",
+  });
+  applyLanguage(lang);
+  bindControls();
 
   checkHealth();
   checkCaptionStatus();
