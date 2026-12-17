@@ -1,0 +1,46 @@
+# Secrets — never commit API keys or session cookies
+.env
+.env.*
+!.env.example
+cookies.txt
+
+# Python / uv
+.venv/
+backend/.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Node
+node_modules/
+
+# Runtime data
+backend/cache/
+backend/tmp/
+*.log
+
+# Local test browser profiles
+test-profile*/
+test-profiles/
+browser-profile*/
+browser-profiles/
+chrome-profile*/
+chrome-profiles/
+chromium-profile*/
+chromium-profiles/
+firefox-profile*/
+firefox-profiles/
+*-profile/
+*-profiles/
+.puppeteer*/
+.playwright*/
+playwright-report/
+test-results/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

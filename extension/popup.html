@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>YouTube Subtitle Translator</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main class="popup">
+      <header class="head">
+        <img class="logo" src="icons/icon48.png" alt="" width="32" height="32" />
+        <div>
+          <h1>Subtitle Translator</h1>
+          <p>YouTube → translated captions</p>
+        </div>
+      </header>
+
+      <section class="card">
+        <div class="row">
+          <div>
+            <div class="label">Show translated subtitles</div>
+            <div class="hint">Overlay on regular YouTube videos</div>
+          </div>
+          <label class="switch" title="Turn translated subtitles on or off">
+            <input type="checkbox" id="enabled" aria-label="Show translated subtitles" />
+            <span class="slider"></span>
+          </label>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="row">
+          <div>
+            <div class="label">Caption source</div>
+            <div class="hint" id="captionSource">No YouTube video detected</div>
+          </div>
+          <span class="pill" id="captionBadge" data-kind="none">—</span>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="field">
+          <label for="targetLang">Target language</label>
+          <select id="targetLang">
+            <option value="fa">Persian (فارسی) — default</option>
+            <option value="en">English</option>
+            <option value="ar">Arabic (العربية)</option>
+            <option value="tr">Turkish (Türkçe)</option>
+            <option value="es">Spanish (Español)</option>
+            <option value="fr">French (Français)</option>
+            <option value="de">German (Deutsch)</option>
+            <option value="ru">Russian (Русский)</option>
+            <option value="zh">Chinese (简体中文)</option>
+            <option value="hi">Hindi (हिन्दी)</option>
+            <option value="he">Hebrew (עברית)</option>
+            <option value="ur">Urdu (اردو)</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <div class="field-head">
+            <label for="fontSize">Subtitle font size</label>
+            <output id="fontSizeValue" for="fontSize">26px</output>
+          </div>
+          <input type="range" id="fontSize" min="16" max="44" step="2" value="26" />
+        </div>
+
+        <div class="field">
+          <span class="label" id="modeLabel">Display mode</span>
+          <div class="segmented" role="radiogroup" aria-labelledby="modeLabel">
+            <label>
+              <input type="radio" name="displayMode" value="translated" />
+              <span>Translated only</span>
+            </label>
+            <label>
+              <input type="radio" name="displayMode" value="both" />
+              <span>Original + translated</span>
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <section class="preview" aria-label="Subtitle preview">
+        <div class="preview-label">Preview</div>
+        <div class="preview-box" id="previewBox" dir="rtl">
+          <div class="preview-original" id="previewOriginal" dir="auto">Never gonna give you up</div>
+          <div class="preview-translated" id="previewTranslated">هیچ‌وقت رهایت نمی‌کنم</div>
+        </div>
+      </section>
+
+      <footer class="status" id="status" data-state="checking" title="Click to re-check backend">
+        <span class="dot" id="statusDot"></span>
+        <span class="status-text" id="statusText">Checking backend…</span>
+      </footer>
+
+      <button class="diagnostics-btn" id="copyDiagnostics" type="button">Copy diagnostics</button>
+    </main>
+    <script src="error-handling.js"></script>
+    <script src="popup.js"></script>
+  </body>
+</html>

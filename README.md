@@ -1,0 +1,141 @@
+# YouTube Subtitle Translator
+
+Personal Chrome extension (Manifest V3, plain JavaScript) + small local backend (Python / FastAPI) that overlays translated subtitles — **Persian (RTL) by default** — on regular YouTube videos.
+
+The GapGPT API key lives **only** in `backend/.env` (gitignored). It is never hardcoded, never sent to the extension, and never logged.
+
+## How it works
+
+1. **Captions** — `extension/content.js` watches for YouTube's SPA navigation and reads the player's caption tracks from the main-world player response, preferring manual captions over auto-generated ones. Cue data is obtained by `extension/caption-hook.js`, a `document_start` MAIN-world script that wraps `fetch`/`XMLHttpRequest` and captures the player's own `/api/timedtext` responses (a cold fetch of the same URL is usually PO-token gated and returns an empty body). If the player has not requested captions yet, the extension turns CC on briefly and restores the previous CC state. If no response can be captured, it opens the transcript panel and scrapes timestamped cues from the DOM. The parsers accept JSON3, timedtext XML (srv1/srv3) and VTT, and drop empty cues. **Auto-generated (ASR) captions** are then cleaned before translation: rolling cues that repeat/overlap the previous line are deduped to their new suffix, `[Music]`/`[Applause]`/`>>` noise is stripped, and fragments are merged into sentence-level cues on strong punctuation, pauses > 0.8 s, or limits (~6 s / ~90 chars) while keeping the first start and last end. Manual captions and Whisper-generated cues are left untouched apart from existing splitting. Only when the player response lists no caption tracks **and** no transcript exists does the extension offer the audio fallback.
+2. **Translation** — cues go to `POST /translate-cues`. The backend translates up to 40 cues per LLM call, requires the reply to contain exactly one `[id] translation` line per cue, retries (up to 3 attempts) on mismatch, and caches results on disk per `(video_id, target_lang)`. Each batch includes up to 3 neighbouring cues before/after as read-only context (marked *context, do not translate*) so sentences split across cues stay coherent. The prompt asks for natural conversational Persian, preserves names/numbers/technical terms (common English tech terms stay in Latin script when that is natural), keeps cues short enough for their display time, and applies an optional `GLOSSARY` (`term -> fixed translation`). After translation, long Persian cues are split into at most two lines (~42 chars/line) and timings are extended/shortened for a comfortable reading speed without overlapping. A cached entry is reused only when the cache version and the cue's source text still match; `DELETE /cache/translations/{video_id}` clears one video's translation cache (optional `?target_lang=fa`).
+3. **Progressive overlay** — the first request sends up to 20 cues and later requests 40, prioritising the block around the current playback position, so subtitles appear before translation has finished. The overlay lives in a shadow DOM inside `#movie_player` and follows `video.currentTime` (play, pause, seek, speed, fullscreen). It lifts above the player controls while they are visible and settles back when they hide across default, theater, fullscreen and miniplayer layouts; subtitles are hidden during ads. Shorts and embedded players are ignored without UI, and live streams and premieres show an unsupported notice. YouTube's native caption renderer is hidden with CSS plus a `MutationObserver` while the extension overlay is active (and the hiding is applied before CC is temporarily enabled for capture), then restored when the extension is off, dismissed or in error. The user's prior CC state is restored after capture.
+4. **Fallback (only when a video has no captions)** — the player asks *"Generate subtitles?"*. If accepted, `POST /generate-subtitles` starts a background job: download audio with yt-dlp, split it into mono MP3 chunks with ffmpeg (`STT_CHUNK_SECONDS`, 10 min by default), transcribe each chunk with timestamps via `STT_MODEL`, split long segments into readable cues, save the transcript, then run the same translation pipeline. Progress is polled and shown in the player. Saved transcripts are reused on later visits. If caption tracks exist but every caption strategy fails, the overlay shows a `captions_unreadable` error with **Retry** and an explicit **Generate with AI instead** option — generation is never started automatically for a video that has captions.
+5. **Popup** — on/off, caption source (manual / auto-generated / transcript / generated), target language, font size, translated-only vs original+translated, backend health, and **Copy diagnostics**. Settings are stored in `chrome.storage.sync`. The diagnostics report includes the current error code, extension/backend versions, backend health, and non-sensitive settings; API keys, cookies, proxy credentials and URL query tokens are redacted. All extension network requests go through `background.js`.
+
+## Quick start
+
+Requirements: Python 3.11+, [uv](https://docs.astral.sh/uv/), Chrome (tested on Chrome 158 / Windows), a GapGPT API key, and `ffmpeg` + `ffprobe` on `PATH` (needed only for the "Generate subtitles" fallback).
+
+### 1. Backend
+
+```powershell
+cd backend
+Copy-Item .env.example .env     # then put GAPGPT_API_KEY=... in backend/.env
+uv sync
+uv run python scripts/feasibility.py
+uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+- `scripts/feasibility.py` lists the provider's models, picks a cheap/fast `TRANSLATE_MODEL` and an `STT_MODEL`, saves both to `backend/.env`, and checks that caption cues can be fetched for a sample video (`SAMPLE_VIDEO_URL` overrides the sample). It never prints the API key.
+- Check `http://127.0.0.1:8000/health` — `"ready": true` means key, models and cache are configured.
+- The extension is hard-wired to `http://127.0.0.1:8000`; keep that host/port.
+
+### 2. Extension
+
+1. Open `chrome://extensions`, enable **Developer mode**.
+2. Click **Load unpacked** and select the `extension/` folder (not the repo root).
+3. Pin the extension if you like. Open a YouTube video and click the icon: the popup footer shows backend status (click it to re-check).
+
+## Using it
+
+- Open any regular YouTube video (`youtube.com/watch?v=...`). Subtitles appear as soon as the first cues are translated; the badge in the top-left of the player shows progress.
+- **Popup controls:** enable/disable overlay, target language (Persian, English, Arabic, Turkish, Spanish, French, German, Russian, Chinese, Hindi, Hebrew, Urdu), font size (16–44 px), display mode (translated only / original + translated). Changes apply immediately, including on the current video. Switching language re-translates (from cache when available). The **Caption source** row shows whether the current video uses manual captions, auto-generated captions (marked `AUTO`), the transcript panel, or generated subtitles.
+- **Videos without captions** show a *"Generate subtitles?"* card in the player. **Not now** dismisses it; **Generate subtitles** starts the fallback job and shows stage, status text and a progress bar. Generation errors (YouTube download failure, ffmpeg missing, STT failure, quota, …) appear in a dismissible notice with the matching recovery action from the catalogue (**Retry**, **Resume**, **Continue anyway**, etc.).
+- Live streams and premieres are not supported. Shorts/other non-`/watch` pages are ignored.
+
+## Errors and recovery
+
+All user-facing failures come from one shared catalogue, `extension/error-catalogue.json`. The backend loads the same file (`backend/app/errors.py`) and keeps the stable `{detail: {code, message}}` API contract; the extension localizes the code to Persian or English and attaches the matching recovery action. Unknown codes fall back to `unknown_error`, and a compact fallback copy inside `extension/error-handling.js` keeps basic recovery working if the JSON cannot be loaded.
+
+- **Bounded retries, safe operations only.** The extension retries `GET` requests and `POST /translate-cues` up to 3 attempts with exponential backoff (1s → 2s → 4s, capped at 8s). A `429` honors `Retry-After` (up to 60s in the UI, 8s in the backend). `402`, `401/403`, validation errors and unavailable videos are not retried automatically. Starting a generation job is never retried automatically — press **Retry** / **Resume**.
+- **Dismissible and non-blocking.** Fatal errors restore YouTube's native captions; minor warnings (cache write failures, translation format fallbacks, layout changes) auto-hide after a few seconds.
+- **Long videos** are checked against `MAX_VIDEO_MINUTES` (default 120). The player warns about time and STT/translation credits before generation starts, and the backend repeats the check after download. Confirming sends `confirm_long=true`.
+- **Copy diagnostics** collects the current error code, extension/backend versions, `/health`, `/config`, active-tab caption status and non-sensitive settings. It redacts `GAPGPT_API_KEY`, cookies, proxy credentials and `pot`/`signature`/`token` URL parameters before copying.
+
+| Code | Message (English) | Recovery action |
+| --- | --- | --- |
+| `backend_unreachable` | The local backend is not running or cannot be reached. | Start it (`cd backend`, then `uv run uvicorn app.main:app --host 127.0.0.1 --port 8000`), then **Retry**. |
+| `extension_context_invalidated` | This extension was reloaded or updated while the page was open, so it can no longer talk to the page. | **Reload this tab**. |
+| `request_timeout` | The request timed out. | Automatic retry with backoff (up to 3 attempts), then **Retry**. Check connection/backend logs if it persists. |
+| `provider_unreachable` | The AI provider is temporarily unreachable or returned an invalid gateway response (HTTP 502/504). | Automatic retry with backoff (up to 3 attempts), then **Retry**. Check connection and `GAPGPT_BASE_URL`. |
+| `provider_auth` | API key invalid or missing (HTTP 401/403). Check `GAPGPT_API_KEY` in `backend/.env`. | Fix key, restart backend, **Retry**. |
+| `quota_exceeded` (429) | Quota or rate limit reached (HTTP 429). | Auto-retry after `Retry-After`; then **Retry** if needed. |
+| `quota_exceeded` (402) | Quota or balance exhausted (HTTP 402). | **Top up** the GapGPT account, then **Retry**. |
+| `model_not_found` | The configured AI model was not found. Check `TRANSLATE_MODEL` or `STT_MODEL` in `backend/.env`. | Set valid model names, restart backend, **Retry**. |
+| `translation_format_error` | The translation model returned an invalid subtitle format after retries. | Smaller batches → per-cue translation → original text shown, with a minor auto-hiding warning. |
+| `transcription_empty` | No speech detected in this video's audio. | Dismiss; watch with YouTube's native captions (music/silence-only video). |
+| `download_bot_check` | YouTube blocked the audio download with a bot check. | Update yt-dlp, change `YTDLP_PROXY`, or use a cookies file from a **secondary** YouTube account via `YTDLP_COOKIE_FILE`; restart and **Retry**. |
+| `download_403` | YouTube refused the audio download (HTTP 403 Forbidden). | Same as above: update yt-dlp, change `YTDLP_PROXY`, or use a secondary-account cookies file; restart and **Retry**. |
+| `video_unavailable` | Private, members-only, age-restricted, region-blocked or removed video. | Choose another video; no Retry. |
+| `live_or_premiere` | Live streams and premieres are not supported. | Watch a regular recorded video; no Retry. |
+| `ffmpeg_missing` | ffmpeg was not found on PATH. | Install ffmpeg + ffprobe (Windows `winget`, macOS `brew`, Linux `apt`/`dnf`), restart backend, **Retry**. |
+| `video_too_long` | The video is longer than the configured generation limit. | Confirm the time/credit warning with **Continue anyway** or **Cancel**; limit is `MAX_VIDEO_MINUTES`. |
+| `disk_full` | The disk is full, so subtitles could not be cached. | Continue without caching; free space or change `CACHE_DIR`. Auto-hides. |
+| `cache_write_failed` | The cache could not be written. | Continue without caching; check `CACHE_DIR` permissions. Auto-hides. |
+| `job_lost` | The backend restarted and lost track of this subtitle generation job. | **Resume**; completed STT chunks are reused. |
+| `captions_unreadable` | This video has captions, but the extension could not read them. | **Retry**; optionally choose **Generate with AI instead** (never automatic). |
+| `youtube_layout_changed` | The YouTube transcript panel or Show transcript button could not be found. | Console logs the `youtube_layout_changed` code; include it when reporting. |
+
+## Configuration (`backend/.env`)
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `GAPGPT_API_KEY` | — | **Required.** Secret key, read only by the backend. |
+| `GAPGPT_BASE_URL` | `https://api.gapgpt.ir/v1` | OpenAI-compatible provider base URL. Provider calls are made directly, never through the YouTube proxy. |
+| `TRANSLATE_MODEL` | picked by feasibility (`gpt-5.4-nano` here) | Chat model used for translation. |
+| `STT_MODEL` | picked by feasibility (`whisper-1` here) | Speech-to-text model used by the fallback. |
+| `YTDLP_PROXY` | system proxy on Windows, else `HTTPS_PROXY`/`HTTP_PROXY`, else direct | Proxy used **only** for YouTube (captions, audio download). |
+| `YTDLP_COOKIE_FILE` | — | Optional Netscape-format cookie file (absolute or relative to `backend/`) exported from a **secondary** YouTube account for yt-dlp. Keep it out of git. |
+| `CACHE_DIR` | `cache` (relative to `backend/`) | Translation and generated-transcript cache. |
+| `BATCH_SIZE` | `40` (max 40) | Cues per LLM call. |
+| `GLOSSARY` | — | Optional `term -> fixed translation` map. JSON object (`{"LLM":"مدل زبانی"}`) or semicolon-separated (`LLM => مدل زبانی; API => API`). Up to 200 entries. |
+| `STT_CHUNK_SECONDS` | `600` (30–1200) | Audio chunk length for transcription. |
+| `MAX_VIDEO_MINUTES` | `120` (1–1440) | Warning/confirmation limit for AI subtitle generation; longer videos require `confirm_long=true`. |
+| `SAMPLE_VIDEO_URL` | Rick Astley video | Sample checked by `feasibility.py`. |
+
+Restart the backend after editing `.env` (settings are cached at startup).
+
+## Cache
+
+- `backend/cache/translations/<video_id>__<lang>.json` — `version` + `{source, text, start, end}` per cue, saved after every batch. The translation cache version is currently **2**; older files without the current version are ignored so old uncleaned ASR translations are never reused.
+- Clear one video's translation cache from the backend (all languages, or one language):
+  ```powershell
+  Invoke-RestMethod -Method Delete "http://127.0.0.1:8000/cache/translations/VIDEO_ID"
+  Invoke-RestMethod -Method Delete "http://127.0.0.1:8000/cache/translations/VIDEO_ID?target_lang=fa"
+  ```
+- `backend/cache/generated/<video_id>.json` — transcript produced by the fallback.
+- Safe to delete at any time; it contains subtitles only, no API key.
+
+## Troubleshooting
+
+- **Popup says the backend is unreachable** — start uvicorn on `127.0.0.1:8000` from the `backend/` folder. The overlay shows the same `backend_unreachable` notice with **Retry**; nothing blocks YouTube while the backend is down.
+- **"Reload this tab" / `extension_context_invalidated`** — Chrome reloaded or updated the extension while the page was open. Reload the tab; Retry alone cannot reconnect the old content script.
+- **401/403 (`provider_auth`)** — check `GAPGPT_API_KEY` in `backend/.env`, restart the backend, then Retry. A **402** means the GapGPT balance is empty; **429** is rate limiting and is retried after `Retry-After` (or wait and press Retry).
+- **`model_not_found`** — set valid `TRANSLATE_MODEL` / `STT_MODEL` values in `backend/.env` (rerun `scripts/feasibility.py`), restart, then Retry.
+- **Download bot check / HTTP 403** — YouTube is blocking yt-dlp from your IP/proxy. Update yt-dlp (`uv lock --upgrade-package yt-dlp`, `uv sync`), try another `YTDLP_PROXY`, or export a cookies file from a **secondary** YouTube account and set `YTDLP_COOKIE_FILE` in `backend/.env`. Keep cookie files out of git and use a secondary account only for this. This only affects videos without captions.
+- **`ffmpeg_missing`** — install ffmpeg with ffprobe (`winget install Gyan.FFmpeg`, `brew install ffmpeg`, or `sudo apt install ffmpeg`), open a new terminal, restart the backend, then Retry.
+- **`video_unavailable` / `live_or_premiere`** — private, members-only, age-restricted, region-blocked, removed, live or premiere videos cannot be processed; Retry will not help. Choose another video.
+- **`captions_unreadable`** — the video has captions but the hook, direct fetch and transcript panel all failed. Press **Retry**; if it still fails, explicitly choose **Generate with AI instead**. Generation is never started automatically for a captioned video.
+- **`youtube_layout_changed`** — the transcript panel or **Show transcript** button was not found. The console logs `[YTSub] youtube_layout_changed` with details; include that code when reporting.
+- **`disk_full` / `cache_write_failed`** — subtitles keep working for the session but are not cached. Free disk space or check `CACHE_DIR` permissions.
+- **Backend restarted during generation (`job_lost`)** — press **Resume**; completed STT chunks and any saved transcript are reused, so the job does not start over.
+- **Long video warning** — generation asks for confirmation when the video exceeds `MAX_VIDEO_MINUTES` (default 120); confirm to continue or cancel.
+
+## Tests
+
+```powershell
+cd backend
+uv run pytest -q --basetemp "C:\Users\Alireza\AppData\Local\Temp\opencode\pytest-base"
+
+cd ..\extension
+node --test
+```
+
+The backend suite covers cue parsing, translation batching/validation/retries/cache (including source-text mismatch), provider error mapping, ffmpeg chunking, fallback orchestration, API endpoints, and Stage 2B behaviour: shared catalogue/aliases, retry backoff and `Retry-After`, cache write degradation warnings, resilient translation fallback (smaller batches/per-cue/original text), transcription-empty mapping, long-video confirmation, and resumable STT chunk reuse (no network calls). Stage 3 tests cover read-only neighbour context, glossary parsing/prompt injection, Persian two-line splitting and non-overlapping timing adjustment, cache version invalidation, and clearing one video's translation cache (including the `DELETE /cache/translations/{video_id}` endpoint). The Node suite covers the extension's shared JSON3 / XML / VTT cue parsers, Stage 3 auto-caption cleanup (rolling json3/srv3 samples, overlap/prefix dedupe, noise stripping, punctuation/pause/size sentence merging, overlong splitting), native-caption conflict helpers, player layout helpers, and the shared error catalogue, Persian/English localization, retry/backoff decisions, playability classification, recovery buttons, diagnostics redaction and formatting.
+
+## Known limits
+
+- Built for personal use and localhost only; no authentication on the backend, CORS is open for the extension.
+- Regular recorded videos only (no live streams); audio is transcribed as a single track; timings for split STT segments are proportional approximations.
+- YouTube's frontend changes over time; if the player response, timedtext hook and transcript scraper all fail on a captioned video, the overlay shows `captions_unreadable` with Retry and an explicit Generate with AI instead option. The STT fallback remains available for videos that genuinely have no captions; layout failures are logged with the `youtube_layout_changed` code.
+- Only the 12 languages in the popup are exposed in the UI; the backend accepts other language codes of the form `xx` or `xx-yy` (e.g. `fa`, `en`, `zh-cn`).

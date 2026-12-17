@@ -1,0 +1,592 @@
+{
+  "version": 1,
+  "ui": {
+    "en": {
+      "retry": "Retry",
+      "dismiss": "Dismiss",
+      "reloadTab": "Reload this tab",
+      "generateInstead": "Generate with AI instead",
+      "resume": "Resume",
+      "continueAnyway": "Continue anyway",
+      "cancel": "Cancel",
+      "copyDiagnostics": "Copy diagnostics",
+      "copied": "Copied",
+      "retrying": "Temporary error — retrying…",
+      "retryingIn": "Temporary error — retrying in {seconds}s…",
+      "rateLimitedIn": "Rate limited — retrying in {seconds}s…",
+      "longVideoTitle": "This video is long",
+      "longVideoText": "This video is about {minutes} minutes long. Generating subtitles can take a while and uses speech-to-text and translation credits. The configured warning limit is {limit} minutes. Continue anyway?",
+      "longVideoUnknownText": "This video is longer than the configured {limit}-minute limit. Generating subtitles can take a while and uses speech-to-text and translation credits. Continue anyway?"
+    },
+    "fa": {
+      "retry": "تلاش دوباره",
+      "dismiss": "بستن",
+      "reloadTab": "بارگذاری دوباره این زبانه",
+      "generateInstead": "ساخت خودکار با هوش مصنوعی",
+      "resume": "ادامه",
+      "continueAnyway": "با این حال ادامه بده",
+      "cancel": "لغو",
+      "copyDiagnostics": "کپی گزارش تشخیصی",
+      "copied": "کپی شد",
+      "retrying": "خطای موقت — در حال تلاش دوباره…",
+      "retryingIn": "خطای موقت — تلاش دوباره تا {seconds} ثانیه دیگر…",
+      "rateLimitedIn": "محدودیت نرخ — تلاش دوباره تا {seconds} ثانیه دیگر…",
+      "longVideoTitle": "این ویدیو طولانی است",
+      "longVideoText": "طول این ویدیو حدود {minutes} دقیقه است. ساخت زیرنویس ممکن است زمان‌بر باشد و از اعتبار تبدیل گفتار و ترجمه استفاده کند. حد هشدار تنظیم‌شده {limit} دقیقه است. با این حال ادامه می‌دهید؟",
+      "longVideoUnknownText": "این ویدیو از حد تنظیم‌شده {limit} دقیقه طولانی‌تر است. ساخت زیرنویس ممکن است زمان‌بر باشد و از اعتبار تبدیل گفتار و ترجمه استفاده کند. با این حال ادامه می‌دهید؟"
+    }
+  },
+  "aliases": {
+    "server_down": "backend_unreachable",
+    "timeout": "request_timeout",
+    "provider_timeout": "request_timeout",
+    "job_not_found": "job_lost",
+    "bad_model_output": "translation_format_error",
+    "not_configured": "provider_auth",
+    "extension_error": "extension_context_invalidated",
+    "no_response": "extension_context_invalidated",
+    "invalid_video_id": "invalid_request"
+  },
+  "entries": {
+    "backend_unreachable": {
+      "severity": "error",
+      "retryable": true,
+      "autoHideMs": 0,
+      "actionKind": "retry",
+      "message": {
+        "en": "The local backend is not running or cannot be reached.",
+        "fa": "بک‌اند محلی اجرا نشده یا در دسترس نیست."
+      },
+      "action": {
+        "en": "Start the backend from the project folder:\ncd backend\nuv run uvicorn app.main:app --host 127.0.0.1 --port 8000\nThen press Retry.",
+        "fa": "بک‌اند را از پوشه پروژه اجرا کنید:\ncd backend\nuv run uvicorn app.main:app --host 127.0.0.1 --port 8000\nسپس «تلاش دوباره» را بزنید."
+      }
+    },
+    "extension_context_invalidated": {
+      "severity": "error",
+      "retryable": false,
+      "autoHideMs": 0,
+      "actionKind": "reload",
+      "message": {
+        "en": "This extension was reloaded or updated while the page was open, so it can no longer talk to the page.",
+        "fa": "افزونه هنگام باز بودن این صفحه بارگذاری مجدد یا به‌روزرسانی شده و دیگر نمی‌تواند با صفحه ارتباط برقرار کند."
+      },
+      "action": {
+        "en": "Reload this tab to reconnect the extension to YouTube.",
+        "fa": "این زبانه را دوباره بارگذاری کنید تا افزونه دوباره به یوتیوب متصل شود."
+      }
+    },
+    "request_timeout": {
+      "severity": "error",
+      "retryable": true,
+      "autoHideMs": 0,
+      "actionKind": "retry",
+      "message": {
+        "en": "The request timed out.",
+        "fa": "درخواست بیش از حد طول کشید و زمان آن تمام شد."
+      },
+      "action": {
+        "en": "Retry is safe. If timeouts continue, check your internet connection and the backend logs.",
+        "fa": "تلاش دوباره بی‌خطر است. اگر تکرار شد، اتصال اینترنت و گزارش‌های بک‌اند را بررسی کنید."
+      }
+    },
+    "provider_unreachable": {
+      "severity": "error",
+      "retryable": true,
+      "autoHideMs": 0,
+      "actionKind": "retry",
+      "message": {
+        "en": "The AI provider is temporarily unreachable or returned an invalid gateway response (HTTP 502/504).",
+        "fa": "سرویس هوش مصنوعی موقتاً در دسترس نیست یا پاسخ دروازه نامعتبر برگرداند (HTTP 502/504)."
+      },
+      "action": {
+        "en": "Retry is safe. If it keeps failing, check your internet connection and GAPGPT_BASE_URL in backend/.env.",
+        "fa": "تلاش دوباره بی‌خطر است. اگر ادامه داشت، اتصال اینترنت و GAPGPT_BASE_URL در backend/.env را بررسی کنید."
+      }
+    },
+    "provider_auth": {
+      "severity": "error",
+      "retryable": true,
+      "autoHideMs": 0,
+      "actionKind": "retry",
+      "message": {
+        "en": "API key invalid or missing (HTTP 401/403). Check GAPGPT_API_KEY in backend/.env.",
+        "fa": "کلید API نامعتبر است یا وجود ندارد (HTTP 401/403). مقدار GAPGPT_API_KEY را در backend/.env بررسی کنید."
+      },
+      "action": {
+        "en": "Check GAPGPT_API_KEY in backend/.env, restart the backend, then press Retry.",
+        "fa": "مقدار GAPGPT_API_KEY را در backend/.env بررسی کنید، بک‌اند را دوباره اجرا کنید و سپس «تلاش دوباره» را بزنید."
+      }
+    },
+    "quota_exceeded": {
+      "severity": "error",
+      "retryable": true,
+      "autoHideMs": 0,
+      "actionKind": "retry",
+      "message": {
+        "en": "Quota or rate limit reached.",
+        "fa": "سهمیه یا محدودیت نرخ مصرف به پایان رسیده است."
+      },
+      "action": {
+        "en": "Wait for the rate limit to reset, then press Retry. If your balance is empty, top up your GapGPT account.",
+        "fa": "تا پایان محدودیت نرخ صبر کنید و سپس «تلاش دوباره» را بزنید. اگر موجودی تمام شده، حساب GapGPT را شارژ کنید."
+      },
+      "variants": {
+        "rate_limit": {
+          "message": {
+            "en": "Quota or rate limit reached (HTTP 429).",
+            "fa": "سهمیه یا محدودیت نرخ مصرف (HTTP 429)."
+          },
+          "action": {
+            "en": "The request is retried automatically after Retry-After. If it still fails, wait briefly and press Retry.",
+            "fa": "درخواست پس از Retry-After به‌طور خودکار تکرار می‌شود. اگر باز هم ناموفق بود، کمی صبر کنید و «تلاش دوباره» را بزنید."
+          }
+        },
+        "payment": {
+          "message": {
+            "en": "Quota or balance exhausted (HTTP 402).",
+            "fa": "سهمیه یا موجودی حساب تمام شده است (HTTP 402)."
+          },
+          "action": {
+            "en": "Top up your GapGPT account balance, then press Retry.",
+            "fa": "حساب GapGPT خود را شارژ کنید و سپس «تلاش دوباره» را بزنید."
+          }
+        }
+      }
+    },
+    "model_not_found": {
+      "severity": "error",
+      "retryable": true,
+      "autoHideMs": 0,
+      "actionKind": "retry",
+      "message": {
+        "en": "The configured AI model was not found. Check TRANSLATE_MODEL (translation) or STT_MODEL (speech-to-text) in backend/.env.",
+        "fa": "مدل هوش مصنوعی تنظیم‌شده پیدا نشد. مقدار TRANSLATE_MODEL (ترجمه) یا STT_MODEL (تبدیل گفتار به متن) را در backend/.env بررسی کنید."
+      },
+      "action": {
+        "en": "Set a valid TRANSLATE_MODEL or STT_MODEL in backend/.env, restart the backend, then press Retry.",
+        "fa": "مقدار معتبر TRANSLATE_MODEL یا STT_MODEL را در backend/.env قرار دهید، بک‌اند را دوباره اجرا کنید و سپس «تلاش دوباره» را بزنید."
+      }
+    },
+    "translation_format_error": {
+      "severity": "warning",
+      "retryable": false,
+      "autoHideMs": 9000,
+      "actionKind": "none",
+      "message": {
+        "en": "The translation model returned an invalid subtitle format after retries.",
+        "fa": "مدل ترجمه پس از چند تلاش، زیرنویس را با قالب نامعتبر برگرداند."
+      },
+      "action": {
+        "en": "Smaller batches and per-cue translation were tried. Failed lines are shown in their original language; reload the page to try them again.",
+        "fa": "دسته‌های کوچک‌تر و ترجمه تک‌تک جمله‌ها امتحان شد. جمله‌های ناموفق به زبان اصلی نمایش داده می‌شوند؛ برای تلاش دوباره صفحه را بارگذاری کنید."
+      },
+      "warning": {
+        "en": "Some lines couldn't be translated and are shown in the original language.",
+        "fa": "برخی جمله‌ها ترجمه نشدند و به زبان اصلی نمایش داده می‌شوند."
+      }
+    },
+    "transcription_empty": {
+      "severity": "error",
+      "retryable": false,
+      "autoHideMs": 0,
+      "actionKind": "none",
+      "message": {
+        "en": "No speech detected in this video's audio.",
+        "fa": "در صدای این ویدیو گفتاری شناسایی نشد."
+      },
+      "action": {
+        "en": "This video may contain only music or silence. You can dismiss this message and watch with YouTube's native captions.",
+        "fa": "این ویدیو ممکن است فقط موسیقی یا سکوت داشته باشد. می‌توانید این پیام را ببندید و با زیرنویس اصلی یوتیوب تماشا کنید."
+      }
+    },
+    "download_bot_check": {
+      "severity": "error",
+      "retryable": true,
+      "autoHideMs": 0,
+      "actionKind": "retry",
+      "message": {
+        "en": "YouTube blocked the audio download with a bot check. This only affects videos without captions.",
+        "fa": "یوتیوب دانلود صدا را با بررسی ربات مسدود کرد. این مشکل فقط ویدیوهای بدون زیرنویس را تحت تأثیر قرار می‌دهد."
+      },
+      "action": {
+        "en": "Options:\n1. Update yt-dlp: run `uv lock --upgrade-package yt-dlp` then `uv sync` in backend/.\n2. Set a different proxy with YTDLP_PROXY in backend/.env.\n3. Export a cookies file from a secondary YouTube account and set YTDLP_COOKIE_FILE in backend/.env (keep it out of git).\nRestart the backend and press Retry.",
+        "fa": "گزینه‌ها:\n۱. yt-dlp را به‌روزرسانی کنید: در backend/ دستورهای `uv lock --upgrade-package yt-dlp` و سپس `uv sync` را اجرا کنید.\n۲. یک پراکسی دیگر را با YTDLP_PROXY در backend/.env تنظیم کنید.\n۳. فایل کوکی را از یک حساب ثانویه یوتیوب خروجی بگیرید و YTDLP_COOKIE_FILE را در backend/.env تنظیم کنید (آن را در git قرار ندهید).\nبک‌اند را دوباره اجرا کنید و «تلاش دوباره» را بزنید."
+      }
+    },
+    "download_403": {
+      "severity": "error",
+      "retryable": true,
+      "autoHideMs": 0,
+      "actionKind": "retry",
+      "message": {
+        "en": "YouTube refused the audio download (HTTP 403 Forbidden).",
+        "fa": "یوتیوب دانلود صدا را رد کرد (HTTP 403 Forbidden)."
+      },
+      "action": {
+        "en": "Options:\n1. Update yt-dlp: run `uv lock --upgrade-package yt-dlp` then `uv sync` in backend/.\n2. Set a different proxy with YTDLP_PROXY in backend/.env.\n3. Export a cookies file from a secondary YouTube account and set YTDLP_COOKIE_FILE in backend/.env (keep it out of git).\nRestart the backend and press Retry.",
+        "fa": "گزینه‌ها:\n۱. yt-dlp را به‌روزرسانی کنید: در backend/ دستورهای `uv lock --upgrade-package yt-dlp` و سپس `uv sync` را اجرا کنید.\n۲. یک پراکسی دیگر را با YTDLP_PROXY در backend/.env تنظیم کنید.\n۳. فایل کوکی را از یک حساب ثانویه یوتیوب خروجی بگیرید و YTDLP_COOKIE_FILE را در backend/.env تنظیم کنید (آن را در git قرار ندهید).\nبک‌اند را دوباره اجرا کنید و «تلاش دوباره» را بزنید."
+      }
+    },
+    "video_unavailable": {
+      "severity": "error",
+      "retryable": false,
+      "autoHideMs": 0,
+      "actionKind": "none",
+      "message": {
+        "en": "This video is unavailable and cannot be processed.",
+        "fa": "این ویدیو در دسترس نیست و نمی‌توان آن را پردازش کرد."
+      },
+      "action": {
+        "en": "Choose another video. Retrying will not help unless access to this video changes.",
+        "fa": "ویدیوی دیگری را انتخاب کنید. تا زمانی که دسترسی به این ویدیو تغییر نکند، تلاش دوباره کمکی نمی‌کند."
+      },
+      "variants": {
+        "private": {
+          "message": {
+            "en": "This video is private.",
+            "fa": "این ویدیو خصوصی است."
+          },
+          "action": {
+            "en": "Only the video's owner or an invited viewer can watch it. Choose another video.",
+            "fa": "فقط صاحب ویدیو یا بیننده دعوت‌شده می‌تواند آن را تماشا کند. ویدیوی دیگری انتخاب کنید."
+          }
+        },
+        "members_only": {
+          "message": {
+            "en": "This video is available to channel members only.",
+            "fa": "این ویدیو فقط برای اعضای کانال در دسترس است."
+          },
+          "action": {
+            "en": "Join the channel's membership or choose another video.",
+            "fa": "عضو کانال شوید یا ویدیوی دیگری انتخاب کنید."
+          }
+        },
+        "age_restricted": {
+          "message": {
+            "en": "This video is age-restricted and cannot be accessed by the extension.",
+            "fa": "این ویدیو دارای محدودیت سنی است و افزونه نمی‌تواند به آن دسترسی پیدا کند."
+          },
+          "action": {
+            "en": "Choose another video. Signing in is not required for the extension and retrying will not help.",
+            "fa": "ویدیوی دیگری انتخاب کنید. افزونه به ورود حساب نیاز ندارد و تلاش دوباره کمکی نمی‌کند."
+          }
+        },
+        "region_blocked": {
+          "message": {
+            "en": "This video is not available in your region.",
+            "fa": "این ویدیو در منطقه شما در دسترس نیست."
+          },
+          "action": {
+            "en": "Choose another video or change your network region outside the extension.",
+            "fa": "ویدیوی دیگری انتخاب کنید یا منطقه شبکه خود را خارج از افزونه تغییر دهید."
+          }
+        },
+        "removed": {
+          "message": {
+            "en": "This video was removed or deleted.",
+            "fa": "این ویدیو حذف شده است."
+          },
+          "action": {
+            "en": "Choose another video.",
+            "fa": "ویدیوی دیگری انتخاب کنید."
+          }
+        }
+      }
+    },
+    "live_or_premiere": {
+      "severity": "warning",
+      "retryable": false,
+      "autoHideMs": 0,
+      "actionKind": "none",
+      "message": {
+        "en": "Live streams and premieres are not supported.",
+        "fa": "پخش زنده و نمایش‌های اول (پریمیر) پشتیبانی نمی‌شوند."
+      },
+      "action": {
+        "en": "Subtitles are unavailable while the stream is live or waiting to premiere. Watch a regular recorded video instead.",
+        "fa": "در زمان پخش زنده یا انتظار برای پریمیر، زیرنویس در دسترس نیست. به‌جای آن یک ویدیوی ضبط‌شده معمولی تماشا کنید."
+      }
+    },
+    "ffmpeg_missing": {
+      "severity": "error",
+      "retryable": true,
+      "autoHideMs": 0,
+      "actionKind": "retry",
+      "message": {
+        "en": "ffmpeg was not found on PATH. Subtitles cannot be generated without it.",
+        "fa": "ffmpeg در PATH پیدا نشد. بدون آن نمی‌توان زیرنویس ساخت."
+      },
+      "action": {
+        "en": "Install ffmpeg (with ffprobe), open a new terminal and restart the backend:\n- Windows: `winget install Gyan.FFmpeg`\n- macOS: `brew install ffmpeg`\n- Linux (Debian/Ubuntu): `sudo apt install ffmpeg`\n- Linux (Fedora): `sudo dnf install ffmpeg`\nThen press Retry.",
+        "fa": "ffmpeg (همراه با ffprobe) را نصب کنید، یک ترمینال جدید باز کنید و بک‌اند را دوباره اجرا کنید:\n- ویندوز: `winget install Gyan.FFmpeg`\n- مک: `brew install ffmpeg`\n- لینوکس (دبیان/اوبونتو): `sudo apt install ffmpeg`\n- لینوکس (فدورا): `sudo dnf install ffmpeg`\nسپس «تلاش دوباره» را بزنید."
+      }
+    },
+    "video_too_long": {
+      "severity": "warning",
+      "retryable": true,
+      "autoHideMs": 0,
+      "actionKind": "confirm",
+      "message": {
+        "en": "This video is longer than the configured subtitle-generation limit.",
+        "fa": "این ویدیو از حد تنظیم‌شده برای ساخت زیرنویس طولانی‌تر است."
+      },
+      "action": {
+        "en": "Confirm that you want to continue; generation can take a while and use speech-to-text and translation credits. The limit is configurable with MAX_VIDEO_MINUTES in backend/.env.",
+        "fa": "تأیید کنید که می‌خواهید ادامه دهید؛ ساخت زیرنویس ممکن است زمان‌بر باشد و از اعتبار تبدیل گفتار و ترجمه استفاده کند. این حد با MAX_VIDEO_MINUTES در backend/.env قابل تنظیم است."
+      }
+    },
+    "disk_full": {
+      "severity": "warning",
+      "retryable": false,
+      "autoHideMs": 9000,
+      "actionKind": "none",
+      "message": {
+        "en": "The disk is full, so subtitles could not be cached. Continuing without caching.",
+        "fa": "فضای دیسک پر است، بنابراین زیرنویس‌ها ذخیره نشدند. ادامه بدون ذخیره‌سازی."
+      },
+      "action": {
+        "en": "Free some disk space (or change CACHE_DIR in backend/.env) so subtitles can be reused next time.",
+        "fa": "کمی فضای دیسک آزاد کنید (یا CACHE_DIR را در backend/.env تغییر دهید) تا دفعه بعد زیرنویس‌ها دوباره استفاده شوند."
+      }
+    },
+    "cache_write_failed": {
+      "severity": "warning",
+      "retryable": false,
+      "autoHideMs": 9000,
+      "actionKind": "none",
+      "message": {
+        "en": "The cache could not be written. Continuing without caching.",
+        "fa": "نوشتن در حافظه موقت ناموفق بود. ادامه بدون ذخیره‌سازی."
+      },
+      "action": {
+        "en": "Check permissions and CACHE_DIR in backend/.env; subtitles still work for this session but will not be reused next time.",
+        "fa": "دسترسی‌ها و CACHE_DIR را در backend/.env بررسی کنید؛ زیرنویس‌ها در این نشست کار می‌کنند اما دفعه بعد دوباره استفاده نمی‌شوند."
+      }
+    },
+    "job_lost": {
+      "severity": "error",
+      "retryable": true,
+      "autoHideMs": 0,
+      "actionKind": "resume",
+      "message": {
+        "en": "The backend restarted and lost track of this subtitle generation job.",
+        "fa": "بک‌اند دوباره اجرا شد و پیگیری این کار ساخت زیرنویس از دست رفت."
+      },
+      "action": {
+        "en": "Press Resume. Completed speech-to-text chunks are reused, so the job will not start over from the beginning.",
+        "fa": "«ادامه» را بزنید. بخش‌های تکمیل‌شده تبدیل گفتار به متن دوباره استفاده می‌شوند، بنابراین کار از ابتدا شروع نمی‌شود."
+      }
+    },
+    "captions_unreadable": {
+      "severity": "error",
+      "retryable": true,
+      "autoHideMs": 0,
+      "actionKind": "retry",
+      "message": {
+        "en": "This video has captions, but the extension could not read them.",
+        "fa": "این ویدیو زیرنویس دارد، اما افزونه نتوانست آن را بخواند."
+      },
+      "action": {
+        "en": "Press Retry to reload captions. If it still fails, you can explicitly choose Generate with AI instead.",
+        "fa": "برای بارگذاری دوباره زیرنویس‌ها «تلاش دوباره» را بزنید. اگر باز هم ناموفق بود، می‌توانید صراحتاً «ساخت خودکار با هوش مصنوعی» را انتخاب کنید."
+      }
+    },
+    "youtube_layout_changed": {
+      "severity": "warning",
+      "retryable": false,
+      "autoHideMs": 8000,
+      "actionKind": "none",
+      "message": {
+        "en": "The YouTube transcript panel or Show transcript button could not be found; YouTube's layout may have changed.",
+        "fa": "پنل رونوشت یوتیوب یا دکمه «نمایش رونوشت» پیدا نشد؛ ممکن است چیدمان یوتیوب تغییر کرده باشد."
+      },
+      "action": {
+        "en": "Include the code youtube_layout_changed from the [YTSub] console log when reporting this issue.",
+        "fa": "هنگام گزارش این مشکل، کد youtube_layout_changed را از گزارش کنسول [YTSub] ذکر کنید."
+      }
+    },
+    "provider_error": {
+      "severity": "error",
+      "retryable": true,
+      "autoHideMs": 0,
+      "actionKind": "retry",
+      "message": {
+        "en": "The AI provider returned an unexpected error.",
+        "fa": "سرویس هوش مصنوعی خطای غیرمنتظره‌ای برگرداند."
+      },
+      "action": {
+        "en": "Press Retry. If it persists, check the backend logs.",
+        "fa": "«تلاش دوباره» را بزنید. اگر ادامه داشت، گزارش‌های بک‌اند را بررسی کنید."
+      }
+    },
+    "provider_bad_response": {
+      "severity": "error",
+      "retryable": true,
+      "autoHideMs": 0,
+      "actionKind": "retry",
+      "message": {
+        "en": "The AI provider returned an unexpected response.",
+        "fa": "سرویس هوش مصنوعی پاسخ غیرمنتظره‌ای برگرداند."
+      },
+      "action": {
+        "en": "Press Retry. If it persists, check the backend logs and TRANSLATE_MODEL in backend/.env.",
+        "fa": "«تلاش دوباره» را بزنید. اگر ادامه داشت، گزارش‌های بک‌اند و TRANSLATE_MODEL را در backend/.env بررسی کنید."
+      }
+    },
+    "captions_failed": {
+      "severity": "error",
+      "retryable": true,
+      "autoHideMs": 0,
+      "actionKind": "retry",
+      "message": {
+        "en": "Could not fetch captions from YouTube.",
+        "fa": "دریافت زیرنویس از یوتیوب ناموفق بود."
+      },
+      "action": {
+        "en": "Press Retry. If it persists, check YTDLP_PROXY and the backend logs.",
+        "fa": "«تلاش دوباره» را بزنید. اگر ادامه داشت، YTDLP_PROXY و گزارش‌های بک‌اند را بررسی کنید."
+      }
+    },
+    "download_failed": {
+      "severity": "error",
+      "retryable": true,
+      "autoHideMs": 0,
+      "actionKind": "retry",
+      "message": {
+        "en": "Could not download audio from YouTube.",
+        "fa": "دانلود صدا از یوتیوب ناموفق بود."
+      },
+      "action": {
+        "en": "Press Retry. If it persists, check your internet connection and YTDLP_PROXY in backend/.env.",
+        "fa": "«تلاش دوباره» را بزنید. اگر ادامه داشت، اتصال اینترنت و YTDLP_PROXY را در backend/.env بررسی کنید."
+      }
+    },
+    "transcription_failed": {
+      "severity": "error",
+      "retryable": true,
+      "autoHideMs": 0,
+      "actionKind": "retry",
+      "message": {
+        "en": "Speech-to-text failed while transcribing this video.",
+        "fa": "تبدیل گفتار به متن هنگام رونویسی این ویدیو ناموفق بود."
+      },
+      "action": {
+        "en": "Press Retry. Completed audio chunks are reused, so it resumes where it stopped.",
+        "fa": "«تلاش دوباره» را بزنید. بخش‌های تکمیل‌شده دوباره استفاده می‌شوند، بنابراین از همان‌جا ادامه می‌یابد."
+      }
+    },
+    "ffmpeg_failed": {
+      "severity": "error",
+      "retryable": true,
+      "autoHideMs": 0,
+      "actionKind": "retry",
+      "message": {
+        "en": "ffmpeg could not prepare the audio for transcription.",
+        "fa": "ffmpeg نتوانست صدا را برای رونویسی آماده کند."
+      },
+      "action": {
+        "en": "Press Retry. If it persists, test `ffmpeg -version` in the terminal used to start the backend.",
+        "fa": "«تلاش دوباره» را بزنید. اگر ادامه داشت، در ترمینالی که بک‌اند را اجرا کرده‌اید `ffmpeg -version` را آزمایش کنید."
+      }
+    },
+    "internal_error": {
+      "severity": "error",
+      "retryable": true,
+      "autoHideMs": 0,
+      "actionKind": "retry",
+      "message": {
+        "en": "An unexpected extension or backend error occurred.",
+        "fa": "خطای غیرمنتظره‌ای در افزونه یا بک‌اند رخ داد."
+      },
+      "action": {
+        "en": "Press Retry. If it persists, open the popup and copy diagnostics, then check the backend logs.",
+        "fa": "«تلاش دوباره» را بزنید. اگر ادامه داشت، از پنجره افزونه گزارش تشخیصی را کپی کنید و گزارش‌های بک‌اند را بررسی کنید."
+      }
+    },
+    "invalid_request": {
+      "severity": "error",
+      "retryable": false,
+      "autoHideMs": 0,
+      "actionKind": "none",
+      "message": {
+        "en": "The backend rejected the request as invalid.",
+        "fa": "بک‌اند درخواست را نامعتبر دانست و رد کرد."
+      },
+      "action": {
+        "en": "Reload the page. If it persists, copy diagnostics from the popup and report the error code.",
+        "fa": "صفحه را دوباره بارگذاری کنید. اگر ادامه داشت، گزارش تشخیصی را از پنجره افزونه کپی و کد خطا را گزارش کنید."
+      }
+    },
+    "no_captions": {
+      "severity": "info",
+      "retryable": false,
+      "autoHideMs": 8000,
+      "actionKind": "none",
+      "message": {
+        "en": "This video has no captions available.",
+        "fa": "این ویدیو زیرنویس ندارد."
+      },
+      "action": {
+        "en": "You can generate subtitles with AI from the player prompt.",
+        "fa": "می‌توانید از پیام داخل پخش‌کننده، زیرنویس را با هوش مصنوعی بسازید."
+      }
+    },
+    "not_generated": {
+      "severity": "info",
+      "retryable": false,
+      "autoHideMs": 8000,
+      "actionKind": "none",
+      "message": {
+        "en": "No generated subtitles exist for this video yet.",
+        "fa": "هنوز زیرنویس ساخته‌شده‌ای برای این ویدیو وجود ندارد."
+      },
+      "action": {
+        "en": "Generate subtitles from the player prompt if needed.",
+        "fa": "در صورت نیاز از پیام داخل پخش‌کننده زیرنویس بسازید."
+      }
+    },
+    "bad_request": {
+      "severity": "error",
+      "retryable": false,
+      "autoHideMs": 0,
+      "actionKind": "none",
+      "message": {
+        "en": "The extension sent an invalid request to the backend.",
+        "fa": "افزونه درخواست نامعتبری به بک‌اند فرستاد."
+      },
+      "action": {
+        "en": "Reload this tab and try again.",
+        "fa": "این زبانه را دوباره بارگذاری کنید و دوباره تلاش کنید."
+      }
+    },
+    "player_info_failed": {
+      "severity": "error",
+      "retryable": true,
+      "autoHideMs": 0,
+      "actionKind": "retry",
+      "message": {
+        "en": "Could not read YouTube's player information.",
+        "fa": "اطلاعات پخش‌کننده یوتیوب خوانده نشد."
+      },
+      "action": {
+        "en": "Reload this tab and press Retry.",
+        "fa": "این زبانه را دوباره بارگذاری کنید و «تلاش دوباره» را بزنید."
+      }
+    },
+    "unknown_error": {
+      "severity": "error",
+      "retryable": true,
+      "autoHideMs": 0,
+      "actionKind": "retry",
+      "message": {
+        "en": "Something went wrong while loading subtitles.",
+        "fa": "هنگام بارگذاری زیرنویس مشکلی پیش آمد."
+      },
+      "action": {
+        "en": "Press Retry. If it persists, copy diagnostics from the popup and include the error code in a report.",
+        "fa": "«تلاش دوباره» را بزنید. اگر ادامه داشت، گزارش تشخیصی را از پنجره افزونه کپی و کد خطا را گزارش کنید."
+      }
+    }
+  }
+}

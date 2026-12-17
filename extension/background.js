@@ -1,0 +1,249 @@
+/* Service worker: API relay + main-world YouTube player response extraction.
+ * The GapGPT API key lives only in backend/.env and is never present in the extension. */
+
+importScripts("error-handling.js");
+
+const BACKEND = "http://127.0.0.1:8000";
+const Errors = globalThis.YTSTErrors;
+
+let cachedCatalogue = null;
+let catalogueReady = null;
+
+function ensureCatalogue() {
+  if (!catalogueReady) {
+    catalogueReady = (async () => {
+      try {
+        const url = chrome.runtime.getURL("error-catalogue.json");
+        const resp = await fetch(url, { cache: "no-store" });
+        if (!resp.ok) return null;
+        const data = await resp.json();
+        if (data && typeof data === "object" && data.entries) cachedCatalogue = data;
+      } catch (_err) {
+        /* fall back to the compact catalogue embedded in error-handling.js */
+      }
+      return cachedCatalogue;
+    })();
+  }
+  return catalogueReady;
+}
+
+async function catalogMessage(code, variant) {
+  const cat = (await ensureCatalogue()) || cachedCatalogue;
+  if (Errors) {
+    return Errors.localizeError(code, { catalogue: cat || undefined, lang: "en", variant }).message;
+  }
+  return "";
+}
+
+async function apiError(code, message, status = 0, extra = {}) {
+  let text = message;
+  if (!text) {
+    try {
+      text = await catalogMessage(code);
+    } catch (_err) {
+      text = "";
+    }
+  }
+  return { ok: false, status, code, message: text || "Request failed.", ...extra };
+}
+
+function timeoutFor(path, options) {
+  if (Number.isFinite(options?.timeoutMs)) return Math.max(500, Math.min(360000, options.timeoutMs));
+  if (path === "/health" || path === "/config") return 4000;
+  return 30000;
+}
+
+async function apiRequest(message) {
+  const path = message.path;
+  const method = String(message.method || "GET").toUpperCase();
+  if (typeof path !== "string" || !path.startsWith("/") || path.startsWith("//") || method === "CONNECT") {
+    return apiError("bad_request", "", 0);
+  }
+  if (!["GET", "POST"].includes(method)) {
+    return apiError("bad_request", "", 0);
+  }
+  const options = message.options || {};
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutFor(path, options));
+  try {
+    const init = { method, signal: controller.signal, headers: {} };
+    if (message.body !== undefined) {
+      init.headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify(message.body);
+    }
+    const resp = await fetch(BACKEND + path, init);
+    const text = await resp.text();
+    let data = null;
+    if (text) {
+      try {
+        data = JSON.parse(text);
+      } catch (_err) {
+        data = { detail: text.slice(0, 300) };
+      }
+    }
+    if (resp.ok) return { ok: true, status: resp.status, data: data ?? {} };
+    const retryAfterHeader = resp.headers && typeof resp.headers.get === "function" ? resp.headers.get("retry-after") : null;
+    if (Errors) {
+      const parsed = Errors.parseApiErrorBody(data, resp.status, retryAfterHeader, cachedCatalogue);
+      return {
+        ok: false,
+        status: resp.status,
+        code: parsed.code,
+        rawCode: parsed.rawCode,
+        variant: parsed.variant,
+        message: parsed.message,
+        retryAfter: parsed.retryAfter,
+      };
+    }
+    return apiError("internal_error", `Backend returned HTTP ${resp.status}.`, resp.status);
+  } catch (err) {
+    const timedOut = Boolean(controller.signal.aborted || (err && err.name === "AbortError"));
+    if (Errors) {
+      const mapped = Errors.mapTransportFailure({
+        timedOut,
+        errorMessage: err && err.message ? err.message : "",
+        catalogue: cachedCatalogue || undefined,
+      });
+      return apiError(mapped.code, mapped.message, 0, { retryAfter: null });
+    }
+    return apiError(timedOut ? "request_timeout" : "backend_unreachable", "", 0);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function isAllowedCaptionUrl(raw) {
+  try {
+    const url = new URL(raw);
+    return (
+      url.protocol === "https:" &&
+      (url.hostname === "www.youtube.com" || url.hostname === "youtube.com" || url.hostname.endsWith(".youtube.com")) &&
+      url.pathname.startsWith("/api/timedtext")
+    );
+  } catch (_err) {
+    return false;
+  }
+}
+
+async function fetchCaptionTrack(message) {
+  const url = message.url;
+  if (!isAllowedCaptionUrl(url)) return apiError("bad_request", "Caption URL is not a YouTube timedtext URL.");
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 25000);
+  try {
+    const resp = await fetch(url, { credentials: "include", cache: "no-store", signal: controller.signal });
+    const text = await resp.text();
+    if (!resp.ok) {
+      return apiError("captions_failed", "", resp.status);
+    }
+    return { ok: true, status: resp.status, text };
+  } catch (err) {
+    const timedOut = Boolean(controller.signal.aborted || (err && err.name === "AbortError"));
+    return apiError(timedOut ? "request_timeout" : "captions_failed", "");
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function getPlayerInfo(tabId) {
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId },
+      world: "MAIN",
+      func: () => {
+        try {
+          const player = document.getElementById("movie_player");
+          let pr = null;
+          try {
+            if (player && typeof player.getPlayerResponse === "function") pr = player.getPlayerResponse();
+          } catch (_err) {
+            pr = null;
+          }
+          if (!pr) pr = window.ytInitialPlayerResponse || null;
+          if (!pr) return null;
+          const vd = pr.videoDetails || {};
+          let renderer = ((pr.captions || {}).playerCaptionsTracklistRenderer) || {};
+          let tracks = Array.isArray(renderer.captionTracks) ? renderer.captionTracks : [];
+          const initial = window.ytInitialPlayerResponse;
+          if (
+            !tracks.length &&
+            initial &&
+            initial !== pr &&
+            initial.videoDetails &&
+            initial.videoDetails.videoId === vd.videoId
+          ) {
+            const initialRenderer = ((initial.captions || {}).playerCaptionsTracklistRenderer) || {};
+            if (Array.isArray(initialRenderer.captionTracks) && initialRenderer.captionTracks.length) {
+              renderer = initialRenderer;
+              tracks = initialRenderer.captionTracks;
+            }
+          }
+          const micro = pr.microformat && pr.microformat.playerMicroformatRenderer;
+          const liveDetails = micro && micro.liveBroadcastDetails;
+          const liveNow = !!(liveDetails && liveDetails.isLiveNow);
+          const clean = (value) => String(value || "").replace(/\s+/g, " ").trim();
+          const playability = pr.playabilityStatus || {};
+          const playabilityStatus = clean(playability.status);
+          const playabilityReason = clean(playability.reason);
+          const liveReason = /premier|live event will begin|upcoming|is live now|live stream/i.test(playabilityReason);
+          const isUpcoming = !!(
+            (liveDetails && liveDetails.isLiveNow === false && liveReason) ||
+            (/^LIVE_STREAM$/i.test(playabilityStatus) && !liveNow && liveReason)
+          );
+          const rawDuration = Number(vd.lengthSeconds);
+          return {
+            videoId: clean(vd.videoId),
+            title: clean(vd.title),
+            lengthSeconds: Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : null,
+            isLive: !!vd.isLive || liveNow,
+            isLiveNow: liveNow,
+            isLiveContent: !!vd.isLiveContent,
+            isUpcoming,
+            defaultAudioLanguage: clean(vd.defaultAudioLanguage),
+            playabilityStatus,
+            playabilityReason,
+            tracks: tracks
+              .filter((track) => track && track.baseUrl)
+              .map((track) => {
+                const name = track.name || {};
+                return {
+                  languageCode: clean(track.languageCode),
+                  kind: clean(track.kind),
+                  name: clean(name.simpleText || (Array.isArray(name.runs) ? name.runs.map((run) => run.text || "").join("") : "")),
+                  baseUrl: String(track.baseUrl || ""),
+                  vssId: clean(track.vssId),
+                  isTranslatable: !!track.isTranslatable,
+                };
+              }),
+          };
+        } catch (_err) {
+          return null;
+        }
+      },
+    });
+    return { ok: true, data: (results && results[0] && results[0].result) || null };
+  } catch (err) {
+    return apiError("player_info_failed", "");
+  }
+}
+
+async function handleMessage(message, sender) {
+  if (!message || typeof message !== "object") return apiError("bad_request", "");
+  if (message.type === "api") return apiRequest(message);
+  if (message.type === "fetchCaptionTrack") return fetchCaptionTrack(message);
+  if (message.type === "playerResponse") {
+    const tabId = sender && sender.tab && sender.tab.id;
+    if (typeof tabId !== "number") return apiError("bad_request", "");
+    return getPlayerInfo(tabId);
+  }
+  return apiError("bad_request", "");
+}
+
+ensureCatalogue();
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  handleMessage(message, sender)
+    .then((response) => sendResponse(response))
+    .catch(() => sendResponse({ ok: false, status: 0, code: "internal_error", message: "Extension background error." }));
+  return true; // keep the message channel open for async response
+});
