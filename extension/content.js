@@ -153,11 +153,19 @@
     drag: null,
     syncIndicatorTimer: null,
     syncIndicatorToken: 0,
+    navBag: Performance.createCleanupBag(),
+    boundVideo: null,
+    translateModel: null,
+    cachedLookup: null,
+    cacheSaveChain: Promise.resolve(),
+    translationRun: null,
   };
+
+  const globalBag = Performance.createCleanupBag();
 
   // ------------------------------------------------------------------ small helpers
 
-  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const sleep = (ms) => (state.navBag ? state.navBag.sleep(ms) : new Promise((resolve) => setTimeout(resolve, ms)));
 
   function normalizeText(value) {
     return String(value ?? "").replace(/\s+/g, " ").trim();
@@ -355,6 +363,8 @@
     classifyYouTubePage,
   } = globalThis.YTSTPlayerLayout;
   const Errors = globalThis.YTSTErrors;
+  const Performance = globalThis.YTSTPerformance;
+  const CacheApi = globalThis.YTSTTranslationCache;
   const {
     FALLBACK_CATALOGUE,
     normalizeCode,
@@ -470,7 +480,7 @@
     while (capturedTimedtext.length > MAX_CAPTURED_TRACKS) capturedTimedtext.pop();
   }
 
-  window.addEventListener("message", (event) => {
+  function onWindowMessage(event) {
     if (event.source !== window) return;
     const data = event.data;
     if (!data || data.source !== CAPTURE_SOURCE) return;
@@ -483,23 +493,45 @@
     if (!pending) return;
     pendingHookReplies.delete(data.requestId);
     pending.resolve(data);
-  });
+  }
+
+  globalBag.listen(window, "message", onWindowMessage);
 
   function hookRequest(payload, timeoutMs = 2500) {
     return new Promise((resolve) => {
       const requestId = `ytst-${++hookRequestSeq}`;
-      const timer = setTimeout(() => {
+      let timer = null;
+      const cleanupTimer = () => {
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+      };
+      timer = setTimeout(() => {
         pendingHookReplies.delete(requestId);
         resolve(null);
       }, timeoutMs);
       pendingHookReplies.set(requestId, {
+        cleanupTimer,
         resolve: (value) => {
-          clearTimeout(timer);
+          cleanupTimer();
           resolve(value);
         },
       });
       window.postMessage({ source: CONTENT_SOURCE, requestId, ...payload }, "*");
     });
+  }
+
+  function clearPendingHookReplies() {
+    for (const pending of pendingHookReplies.values()) {
+      if (pending && typeof pending.cleanupTimer === "function") pending.cleanupTimer();
+      try {
+        if (pending && typeof pending.resolve === "function") pending.resolve(null);
+      } catch (_err) {
+        /* ignore */
+      }
+    }
+    pendingHookReplies.clear();
   }
 
   function buildJson3Url(baseUrl) {
@@ -1114,6 +1146,8 @@
   let nativeCaptionObserverTarget = null;
   let nativeCaptionHeadObserver = null;
   let nativeCaptionSweepScheduled = false;
+  let nativeCaptionSweepRaf = null;
+  let nativeCaptionSweepTimer = null;
 
   function ensureNativeCaptionStyle() {
     let style = document.getElementById(NATIVE_CAPTION_STYLE_ID);
@@ -1136,15 +1170,25 @@
     }
   }
 
+  function cancelNativeCaptionSweep() {
+    if (nativeCaptionSweepRaf !== null) cancelAnimationFrame(nativeCaptionSweepRaf);
+    if (nativeCaptionSweepTimer !== null) clearTimeout(nativeCaptionSweepTimer);
+    nativeCaptionSweepRaf = null;
+    nativeCaptionSweepTimer = null;
+    nativeCaptionSweepScheduled = false;
+  }
+
   function scheduleNativeCaptionSweep() {
     if (nativeCaptionSweepScheduled || !nativeCaptionsHidden) return;
     nativeCaptionSweepScheduled = true;
     const run = () => {
+      nativeCaptionSweepRaf = null;
+      nativeCaptionSweepTimer = null;
       nativeCaptionSweepScheduled = false;
       if (nativeCaptionsHidden) sweepNativeCaptions();
     };
-    if (typeof requestAnimationFrame === "function") requestAnimationFrame(run);
-    else setTimeout(run, 16);
+    if (typeof requestAnimationFrame === "function") nativeCaptionSweepRaf = requestAnimationFrame(run);
+    else nativeCaptionSweepTimer = setTimeout(run, 16);
   }
 
   function mutationNeedsCaptionSweep(records) {
@@ -1210,6 +1254,7 @@
       nativeCaptionHeadObserver.disconnect();
       nativeCaptionHeadObserver = null;
     }
+    cancelNativeCaptionSweep();
     nativeCaptionObserverTarget = null;
   }
 
@@ -2164,28 +2209,23 @@
     const showTranslated = content.translated !== "";
 
     if (!cue || (!showOriginal && !showTranslated)) {
-      if (state.renderKey !== "hidden") {
-        state.renderKey = "hidden";
+      const hiddenKey = Performance.buildRenderKey({});
+      if (state.renderKey !== hiddenKey) {
+        state.renderKey = hiddenKey;
         ui.subtitles.style.display = "none";
       }
       return;
     }
 
-    const key = [
-      cue.id,
-      showOriginal ? 1 : 0,
-      showTranslated ? 1 : 0,
-      content.original,
-      content.translated,
-      state.settings.fontSize,
-      state.settings.targetLang,
-      state.settings.displayMode,
-      state.settings.textColor,
-      state.settings.backgroundOpacity,
-      state.settings.textOutline ? 1 : 0,
-      state.settings.bold ? 1 : 0,
-    ].join("|");
-    if (key === state.renderKey) return;
+    const key = Performance.buildRenderKey({
+      cueId: cue.id,
+      showOriginal,
+      showTranslated,
+      original: content.original,
+      translated: content.translated,
+      settings: state.settings,
+    });
+    if (key === "hidden" || key === state.renderKey) return;
     state.renderKey = key;
 
     applySubtitleStyle();
@@ -2200,21 +2240,88 @@
     updateSubtitlePlacement(state.video, player, true);
   }
 
+  function resolveActiveVideo() {
+    if (state.video && state.video.isConnected) return state.video;
+    return document.querySelector("#movie_player video, .html5-video-player video, ytd-player video");
+  }
+
+  function bindVideoEvents(video) {
+    if (!video || state.boundVideo === video || !state.navBag) return;
+    state.boundVideo = video;
+    const bag = state.navBag;
+    const restart = () => {
+      if (state.settings.enabled && state.videoId) startRenderLoop();
+    };
+    bag.listen(video, "play", restart);
+    bag.listen(video, "playing", restart);
+    bag.listen(video, "pause", () => {
+      stopRenderLoop();
+      renderNow();
+    });
+    bag.listen(video, "ended", () => {
+      stopRenderLoop();
+      renderNow();
+    });
+    bag.listen(video, "seeked", () => {
+      renderNow();
+      reprioritizeTranslationOnSeek();
+    });
+    bag.listen(video, "timeupdate", () => {
+      renderNow();
+    });
+  }
+
+  function renderNow() {
+    if (!state.settings.enabled || !state.videoId) return;
+    if (typeof document !== "undefined" && document.hidden === true) return;
+    const video = resolveActiveVideo();
+    if (!video) return;
+    state.video = video;
+    if (!ensureHost(video)) return;
+    bindVideoEvents(video);
+    renderAt(video.currentTime || 0);
+  }
+
   function renderTick() {
     state.rafId = null;
     if (!state.settings.enabled || !state.videoId) return;
-    const video =
-      (state.video && state.video.isConnected && state.video) ||
-      document.querySelector("#movie_player video, .html5-video-player video, ytd-player video");
-    if (video) {
-      state.video = video;
-      if (ensureHost(video)) renderAt(video.currentTime);
-    }
-    state.rafId = requestAnimationFrame(renderTick);
+    const video = resolveActiveVideo();
+    if (!video) return;
+    state.video = video;
+    bindVideoEvents(video);
+    const hasHost = ensureHost(video);
+    if (hasHost) renderAt(video.currentTime);
+    const hidden = typeof document !== "undefined" && document.hidden === true;
+    const running =
+      hasHost &&
+      Performance.shouldRunRenderLoop({
+        enabled: state.settings.enabled,
+        videoId: state.videoId,
+        hasVideo: true,
+        paused: video.paused === true,
+        hidden,
+      });
+    if (running) state.rafId = requestAnimationFrame(renderTick);
   }
 
   function startRenderLoop() {
-    if (state.rafId === null) state.rafId = requestAnimationFrame(renderTick);
+    if (!state.settings.enabled || !state.videoId) return;
+    if (state.rafId !== null) return;
+    const video = resolveActiveVideo();
+    if (!video) return;
+    state.video = video;
+    if (!ensureHost(video)) return;
+    bindVideoEvents(video);
+    const hidden = typeof document !== "undefined" && document.hidden === true;
+    const running = Performance.shouldRunRenderLoop({
+      enabled: state.settings.enabled,
+      videoId: state.videoId,
+      hasVideo: true,
+      paused: video.paused === true,
+      hidden,
+    });
+    if (running) state.rafId = requestAnimationFrame(renderTick);
+    else renderAt(video.currentTime || 0);
   }
 
   function stopRenderLoop() {
@@ -2225,6 +2332,16 @@
   // ------------------------------------------------------------------ translations
 
   function resetPageState() {
+    if (state.translationRun) state.translationRun.active = false;
+    state.translationRun = null;
+    if (state.navBag) state.navBag.dispose();
+    state.navBag = Performance.createCleanupBag();
+    state.boundVideo = null;
+    clearPendingHookReplies();
+    unbindNativeCaptionObservers();
+    stopRenderLoop();
+    state.cachedLookup = null;
+    state.cacheSaveChain = Promise.resolve();
     hideNotice();
     state.sourceCues = [];
     state.sourceKind = null;
@@ -2253,43 +2370,88 @@
     }
   }
 
-  function pickNextBatch(limit) {
-    const cues = state.sourceCues;
-    const missing = [];
-    for (let i = 0; i < cues.length; i += 1) {
-      if (!state.translated.has(cues[i].id)) missing.push(i);
+  const TRANSLATE_MODEL_STORAGE_KEY = "ytstTranslateModel";
+
+  function cacheLookupKey(videoId, targetLang) {
+    return `${videoId || ""}|${CacheApi.normalizeTargetLang(targetLang)}`;
+  }
+
+  function persistTranslateModel(model) {
+    try {
+      if (!chromeContextValid() || !chrome.storage || !chrome.storage.local) return;
+      const pending = chrome.storage.local.set({ [TRANSLATE_MODEL_STORAGE_KEY]: model });
+      if (pending && typeof pending.catch === "function") pending.catch(() => {});
+    } catch (_err) {
+      /* ignore */
     }
-    if (!missing.length) return [];
+  }
+
+  async function loadPersistedTranslateModel() {
+    try {
+      if (!chromeContextValid() || !chrome.storage || !chrome.storage.local) return "";
+      const saved = await chrome.storage.local.get(TRANSLATE_MODEL_STORAGE_KEY);
+      const model = saved && typeof saved[TRANSLATE_MODEL_STORAGE_KEY] === "string"
+        ? saved[TRANSLATE_MODEL_STORAGE_KEY].trim()
+        : "";
+      return model;
+    } catch (_err) {
+      return "";
+    }
+  }
+
+  async function resolveTranslateModel(gen) {
+    if (state.translateModel) return state.translateModel;
+    const res = await api("GET", "/health", undefined, 3000);
+    if (isStale(gen) || state.contextInvalidated) return state.translateModel || null;
+    const model =
+      res && res.ok && res.data && typeof res.data.translate_model === "string"
+        ? res.data.translate_model.trim()
+        : "";
+    if (model) {
+      state.translateModel = model;
+      persistTranslateModel(model);
+    }
+    return state.translateModel || null;
+  }
+
+  async function lookupCachedEntry(gen, videoId, targetLang) {
+    if (!videoId || !targetLang || !chromeContextValid()) return null;
+    const res = await sendToBackground({
+      type: "cacheGet",
+      videoId,
+      targetLang,
+      model: state.translateModel || null,
+    });
+    if (isStale(gen) || state.contextInvalidated) return null;
+    if (!res || !res.ok || !res.entry) return null;
+    const entry = CacheApi.normalizeCachedEntry(res.entry);
+    if (!entry || !entry.cues.length) return null;
+    if (entry.videoId !== videoId || entry.targetLang !== CacheApi.normalizeTargetLang(targetLang)) return null;
+    return entry;
+  }
+
+  function applyCachedEntry(cached, cues) {
+    state.sourceCues = cues;
+    state.sourceKind = cached.sourceKind || "captions";
+    state.captionMeta = cached.captionMeta || null;
+    const merged = CacheApi.mergeCachedTranslations(cues, cached);
+    state.translated = merged.map;
+    if (cached.model) state.translateModel = cached.model;
+    state.renderKey = null;
+    setMode("ready");
+    clearErrorUi();
+    setBadge(tr("subtitlesReady"), "success");
+    renderNow();
+  }
+
+  function pickNextBatch(limit, excludedIds) {
     if (!state.settings.enabled) return [];
-
-    // Prioritise the ~40-cue block around the current playback position, then later cues, then earlier ones.
     const now = state.video && Number.isFinite(state.video.currentTime) ? state.video.currentTime : 0;
-    let cur = findCueIndex(cues, now);
-    if (cur < 0) cur = 0;
-    cur = Math.min(cues.length - 1, cur);
-    const blockStart = Math.floor(cur / BATCH_SIZE) * BATCH_SIZE;
-    const blockEnd = Math.min(cues.length, blockStart + BATCH_SIZE);
-
-    const picked = [];
-    for (const i of missing) {
-      if (i >= blockStart && i < blockEnd) {
-        picked.push(cues[i]);
-        if (picked.length >= limit) return picked;
-      }
-    }
-    for (const i of missing) {
-      if (i >= blockEnd) {
-        picked.push(cues[i]);
-        if (picked.length >= limit) return picked;
-      }
-    }
-    for (const i of missing) {
-      if (i < blockStart) {
-        picked.push(cues[i]);
-        if (picked.length >= limit) return picked;
-      }
-    }
-    return picked;
+    return Performance.pickTranslationBatch(state.sourceCues, state.translated, {
+      currentTime: now,
+      limit,
+      excludedIds: excludedIds || null,
+    });
   }
 
   function updateTranslationBadge() {
@@ -2300,22 +2462,78 @@
     setBadge(tr("translatingSubtitles", { done, total }), "progress", { progress });
   }
 
-  async function beginTranslation(gen) {
-    if (isStale(gen) || state.contextInvalidated) return;
-    hidePrompt();
-    state.lastError = null;
-    setMode("translating");
-    state.translated = new Map();
-    state.renderKey = null;
-    if (state.settings.displayMode === "translated") hideSubtitles();
-    updateTranslationBadge();
+  function createTranslationRun(gen) {
+    if (state.translationRun) state.translationRun.active = false;
+    const run = {
+      gen,
+      active: true,
+      failed: false,
+      inFlightIds: new Set(),
+      priorityPromise: null,
+      priorityAgain: false,
+      modelPromise: resolveTranslateModel(gen),
+    };
+    state.translationRun = run;
+    return run;
+  }
 
-    let first = true;
-    while (!isStale(gen)) {
-      if (state.contextInvalidated) return;
-      const batch = pickNextBatch(first ? FIRST_BATCH_SIZE : BATCH_SIZE);
-      if (!batch.length) break;
-      first = false;
+  function enqueueCacheSave(gen, run) {
+    const target = run || state.translationRun;
+    const task = async () => {
+      if (isStale(gen) || state.contextInvalidated) return;
+      if (!state.videoId || !state.sourceCues.length || !chromeContextValid()) return;
+      const model = target && target.modelPromise ? await target.modelPromise : await resolveTranslateModel(gen);
+      if (!model) return;
+      if (isStale(gen) || state.contextInvalidated) return;
+      const translations = {};
+      for (const [id, text] of state.translated) translations[String(id)] = String(text == null ? "" : text);
+      const res = await sendToBackground({
+        type: "cachePut",
+        videoId: state.videoId,
+        targetLang: state.settings.targetLang,
+        model,
+        cues: state.sourceCues.map((cue) => ({ id: cue.id, start: cue.start, end: cue.end, text: cue.text })),
+        translations,
+        sourceKind: state.sourceKind,
+        captionMeta: state.captionMeta,
+      });
+      if (!res || !res.ok) diagWarn("cache write skipped", { videoId: state.videoId });
+    };
+    const chain = (state.cacheSaveChain || Promise.resolve()).then(task).catch(() => {});
+    state.cacheSaveChain = chain;
+    return chain;
+  }
+
+  function handleTranslationFailure(gen, run, res) {
+    if (isStale(gen) || state.contextInvalidated || !run || !run.active || run.failed) return;
+    const failure = failureFromResponse(res);
+    if (failure.code === "extension_context_invalidated") return;
+    run.failed = true;
+    run.active = false;
+    setMode("error");
+    hideSubtitles();
+    clearBadge();
+    showErrorNotice(failure.code, {
+      variant: failure.variant,
+      status: failure.status,
+      rawCode: failure.rawCode,
+      surface: "translation",
+      onRetry: () => {
+        if (!isStale(gen) && !state.contextInvalidated) beginTranslation(gen);
+      },
+    });
+    diag("FINAL", {
+      videoId: state.videoId,
+      decision: "error",
+      reason: "translation request failed",
+      code: failure.code,
+      status: failure.status,
+    });
+  }
+
+  async function translateBatch(gen, run, batch) {
+    for (const cue of batch) run.inFlightIds.add(cue.id);
+    try {
       const res = await requestWithRetry(
         "POST",
         "/translate-cues",
@@ -2327,32 +2545,9 @@
         300000,
         { gen, maxAttempts: 3 }
       );
-      if (isStale(gen) || state.contextInvalidated) return;
-      if (res && res.cancelled) return;
-      if (!res || !res.ok) {
-        const failure = failureFromResponse(res);
-        if (failure.code === "extension_context_invalidated") return;
-        setMode("error");
-        hideSubtitles();
-        clearBadge();
-        showErrorNotice(failure.code, {
-          variant: failure.variant,
-          status: failure.status,
-          rawCode: failure.rawCode,
-          surface: "translation",
-          onRetry: () => {
-            if (!isStale(gen) && !state.contextInvalidated) beginTranslation(gen);
-          },
-        });
-        diag("FINAL", {
-          videoId: state.videoId,
-          decision: "error",
-          reason: "translation request failed",
-          code: failure.code,
-          status: failure.status,
-        });
-        return;
-      }
+      if (isStale(gen) || state.contextInvalidated || !run.active) return { cancelled: true };
+      if (res && res.cancelled) return { cancelled: true };
+      if (!res || !res.ok) return { ok: false, res };
       if (res.data && Array.isArray(res.data.warnings)) displayWarnings(res.data.warnings);
       for (const item of (res.data && res.data.cues) || []) {
         state.translated.set(Number(item.id), normalizeDisplayText(item.text));
@@ -2362,11 +2557,137 @@
         if (!state.translated.has(cue.id)) state.translated.set(cue.id, "");
       }
       updateTranslationBadge();
+      renderNow();
+      return { ok: true, res };
+    } finally {
+      for (const cue of batch) run.inFlightIds.delete(cue.id);
     }
-    if (isStale(gen)) return;
+  }
+
+  async function translationMainLoop(gen, run) {
+    let first = true;
+    while (!isStale(gen) && run.active && !state.contextInvalidated) {
+      const missingCount = state.sourceCues.reduce(
+        (count, cue) => count + (state.translated.has(cue.id) ? 0 : 1),
+        0
+      );
+      if (!missingCount) break;
+      const batch = pickNextBatch(first ? FIRST_BATCH_SIZE : BATCH_SIZE, run.inFlightIds);
+      if (!batch.length) {
+        if (run.priorityPromise) {
+          await run.priorityPromise;
+          continue;
+        }
+        break;
+      }
+      first = false;
+      const result = await translateBatch(gen, run, batch);
+      if (!result || result.cancelled) return;
+      if (result.ok === false) {
+        handleTranslationFailure(gen, run, result.res);
+        return;
+      }
+      await enqueueCacheSave(gen, run);
+      if (isStale(gen) || !run.active || state.contextInvalidated) return;
+    }
+    if (isStale(gen) || !run.active || state.contextInvalidated) return;
+    if (run.priorityPromise) await run.priorityPromise;
+    if (isStale(gen) || !run.active || state.contextInvalidated) return;
+    const allDone = state.sourceCues.length > 0 && state.sourceCues.every((cue) => state.translated.has(cue.id));
+    if (!allDone) return;
     clearErrorUi();
     setMode("ready");
+    await enqueueCacheSave(gen, run);
+    if (isStale(gen) || !run.active || state.contextInvalidated) return;
     setBadge(tr("subtitlesReady"), "success");
+  }
+
+  // Launched on seek: translate the cues at the new position immediately even
+  // while the main loop is still waiting for an older batch to finish.
+  function reprioritizeTranslationOnSeek() {
+    const run = state.translationRun;
+    if (!run || !run.active || isStale(run.gen) || state.contextInvalidated) return;
+    if (!state.settings.enabled || !state.sourceCues.length) return;
+    if (run.priorityPromise) {
+      run.priorityAgain = true;
+      return;
+    }
+    const batch = pickNextBatch(BATCH_SIZE, run.inFlightIds);
+    if (!batch.length) return;
+    const gen = run.gen;
+    run.priorityPromise = (async () => {
+      try {
+        const result = await translateBatch(gen, run, batch);
+        if (result && result.ok === false) {
+          handleTranslationFailure(gen, run, result.res);
+        } else if (result && result.ok) {
+          await enqueueCacheSave(gen, run);
+        }
+      } finally {
+        run.priorityPromise = null;
+      }
+    })()
+      .catch(() => {})
+      .then(() => {
+        if (run.priorityAgain && run.active && !run.failed && !isStale(gen) && !state.contextInvalidated) {
+          run.priorityAgain = false;
+          reprioritizeTranslationOnSeek();
+        }
+      });
+  }
+
+  async function beginTranslation(gen, opts = {}) {
+    if (isStale(gen) || state.contextInvalidated) return;
+    hidePrompt();
+    state.lastError = null;
+    setMode("translating");
+    state.translated = new Map();
+    state.renderKey = null;
+    if (state.settings.displayMode === "translated") hideSubtitles();
+    updateTranslationBadge();
+
+    const lookupKey = cacheLookupKey(state.videoId, state.settings.targetLang);
+    let cached = null;
+    if (opts.cachedEntry) {
+      cached = opts.cachedEntry;
+    } else if (state.cachedLookup && state.cachedLookup.key === lookupKey) {
+      cached = state.cachedLookup.entry;
+    } else {
+      cached = await lookupCachedEntry(gen, state.videoId, state.settings.targetLang);
+      if (isStale(gen) || state.contextInvalidated) return;
+      state.cachedLookup = { key: lookupKey, entry: cached };
+    }
+    if (cached) {
+      if (cached.model) state.translateModel = cached.model;
+      const merged = CacheApi.mergeCachedTranslations(state.sourceCues, cached);
+      if (merged.matched > 0) {
+        state.translated = merged.map;
+        updateTranslationBadge();
+        renderNow();
+      }
+      diag("translation cache", {
+        videoId: state.videoId,
+        targetLang: state.settings.targetLang,
+        model: cached.model || "",
+        matched: merged.matched,
+        total: state.sourceCues.length,
+        complete: merged.complete,
+      });
+    }
+    const run = createTranslationRun(gen);
+    if (!state.sourceCues.length) {
+      setMode("ready");
+      return;
+    }
+    const allDone = state.sourceCues.every((cue) => state.translated.has(cue.id));
+    if (allDone) {
+      clearErrorUi();
+      setMode("ready");
+      setBadge(tr("subtitlesReady"), "success");
+      if (!(cached && cached.complete)) await enqueueCacheSave(gen, run);
+      return;
+    }
+    await translationMainLoop(gen, run);
   }
 
   // ------------------------------------------------------------------ fallback ("Generate subtitles?")
@@ -2682,6 +3003,7 @@
         setMode("ready");
         state.renderKey = null;
         setBadge(tr("subtitlesReady"), "success");
+        renderNow();
         return;
       }
       if (job.status === "error") {
@@ -2816,8 +3138,15 @@
     setBadge(tr("loadingSubtitles"));
     loadSyncOffset(videoId, gen);
 
-    const video = await waitForVideo(gen);
-    if (isStale(gen)) return;
+    const [video, cachedEntry] = await Promise.all([
+      waitForVideo(gen),
+      lookupCachedEntry(gen, videoId, state.settings.targetLang),
+    ]);
+    if (isStale(gen) || state.contextInvalidated) return;
+    state.cachedLookup = {
+      key: cacheLookupKey(videoId, state.settings.targetLang),
+      entry: cachedEntry || null,
+    };
     if (!video) {
       setMode("error");
       hideSubtitles();
@@ -2835,6 +3164,44 @@
     state.video = video;
     ensureHost(video);
     startRenderLoop();
+
+    if (cachedEntry) {
+      if (cachedEntry.model) state.translateModel = cachedEntry.model;
+      const cachedCues = cleanCues(cachedEntry.cues);
+      const mergedCache = cachedCues.length
+        ? CacheApi.mergeCachedTranslations(cachedCues, cachedEntry)
+        : { matched: 0, complete: false };
+      const cacheHit = CacheApi.isCacheEntryComplete(cachedEntry) && cachedCues.length > 0 && mergedCache.complete;
+      if (cacheHit) {
+        applyCachedEntry(cachedEntry, cachedCues);
+        diag("FINAL", {
+          videoId,
+          decision: "cache-hit",
+          targetLang: state.settings.targetLang,
+          model: cachedEntry.model || "",
+          cues: cachedCues.length,
+        });
+        return;
+      }
+      if (cachedCues.length && mergedCache.matched > 0) {
+        state.sourceCues = cachedCues;
+        state.sourceKind = cachedEntry.sourceKind || "captions";
+        state.captionMeta = cachedEntry.captionMeta || null;
+        state.cachedLookup = {
+          key: cacheLookupKey(videoId, state.settings.targetLang),
+          entry: cachedEntry,
+        };
+        diag("FINAL", {
+          videoId,
+          decision: "cache-partial",
+          targetLang: state.settings.targetLang,
+          model: cachedEntry.model || "",
+          cues: cachedCues.length,
+        });
+        await beginTranslation(gen, { cachedEntry });
+        return;
+      }
+    }
 
     const playerResult = await getPlayerInfo(videoId, gen);
     if (isStale(gen) || state.contextInvalidated) return;
@@ -3138,7 +3505,15 @@
       return;
     }
     const href = location.href;
-    if (href === state.lastHref) return;
+    if (href === state.lastHref) {
+      // Same URL: recover if YouTube swapped the <video> element while paused
+      // (the render loop is stopped while paused, so no frame would notice).
+      if (state.videoId && state.settings.enabled && state.video && !state.video.isConnected) {
+        renderNow();
+        startRenderLoop();
+      }
+      return;
+    }
     state.lastHref = href;
     const videoId = getVideoIdFromUrl();
     if (!videoId) {
@@ -3269,6 +3644,15 @@
     }
   }
 
+  function onVisibilityChanged() {
+    if (typeof document !== "undefined" && document.hidden === true) {
+      stopRenderLoop();
+      return;
+    }
+    renderNow();
+    startRenderLoop();
+  }
+
   async function boot() {
     state.catalogue = await loadErrorCatalogue();
     try {
@@ -3277,6 +3661,7 @@
     } catch (_err) {
       state.settings = { ...DEFAULT_SETTINGS };
     }
+    state.translateModel = await loadPersistedTranslateModel();
     state.hadValidContext = chromeContextValid();
     try {
       chrome.storage.onChanged.addListener(onStorageChanged);
@@ -3307,11 +3692,12 @@
     } catch (_err) {
       /* extension context invalidated; the popup will show its fallback state */
     }
-    document.addEventListener("yt-navigate-finish", onUrlMaybeChanged);
-    document.addEventListener("yt-page-data-updated", onUrlMaybeChanged);
-    window.addEventListener("popstate", onUrlMaybeChanged);
-    window.addEventListener("keydown", handleShortcutKeydown, true);
-    setInterval(onUrlMaybeChanged, 800);
+    globalBag.listen(document, "yt-navigate-finish", onUrlMaybeChanged);
+    globalBag.listen(document, "yt-page-data-updated", onUrlMaybeChanged);
+    globalBag.listen(window, "popstate", onUrlMaybeChanged);
+    globalBag.listen(window, "keydown", handleShortcutKeydown, true);
+    globalBag.listen(document, "visibilitychange", onVisibilityChanged);
+    globalBag.interval(onUrlMaybeChanged, 800);
 
     state.lastHref = location.href;
     if (!state.hadValidContext) {

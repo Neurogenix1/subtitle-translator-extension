@@ -127,6 +127,26 @@ cp .env.example .env          # macOS / Linux</pre>
       <section class="card">
         <div class="row">
           <div class="copy">
+            <div class="label" data-i18n="cacheLabel">Translation cache</div>
+            <div class="hint" data-i18n="cacheHint">Translated captions are saved per video so revisits start instantly.</div>
+            <div class="hint cache-feedback" id="cacheFeedback" hidden aria-live="polite"></div>
+          </div>
+          <button
+            type="button"
+            class="cache-btn"
+            id="clearCache"
+            data-i18n="clearCache"
+            data-i18n-aria-label="clearCacheAria"
+            aria-label="Clear translation cache"
+          >
+            Clear cache
+          </button>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="row">
+          <div class="copy">
             <label class="label" for="shortcutsEnabled" data-i18n="shortcutsLabel">Keyboard shortcuts</label>
             <div class="hint" data-i18n="shortcutsHint">Alt+T subtitles · Alt+, / Alt+. sync · Alt+B bilingual</div>
           </div>

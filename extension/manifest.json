@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "YouTube Subtitle Translator",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "Translated subtitles (default Persian, RTL) over regular YouTube videos, synced to the player.",
   "permissions": ["storage", "scripting"],
   "host_permissions": [
@@ -21,7 +21,7 @@
     },
     {
       "matches": ["https://www.youtube.com/*"],
-      "js": ["caption-parsers.js", "native-captions.js", "player-layout.js", "subtitle-controls.js", "error-handling.js", "content.js"],
+      "js": ["caption-parsers.js", "native-captions.js", "player-layout.js", "subtitle-controls.js", "error-handling.js", "performance.js", "translation-cache.js", "content.js"],
       "run_at": "document_idle"
     }
   ],

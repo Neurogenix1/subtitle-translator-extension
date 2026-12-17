@@ -1,10 +1,13 @@
 /* Service worker: API relay + main-world YouTube player response extraction.
  * The GapGPT API key lives only in backend/.env and is never present in the extension. */
 
-importScripts("error-handling.js");
+importScripts("error-handling.js", "performance.js", "translation-cache.js");
 
 const BACKEND = "http://127.0.0.1:8000";
 const Errors = globalThis.YTSTErrors;
+const Performance = globalThis.YTSTPerformance;
+const TranslationCache = globalThis.YTSTTranslationCache;
+const inFlightTranslations = Performance.createInFlightDeduper();
 
 let cachedCatalogue = null;
 let catalogueReady = null;
@@ -227,9 +230,66 @@ async function getPlayerInfo(tabId) {
   }
 }
 
+function relayApi(message) {
+  const method = String(message.method || "GET").toUpperCase();
+  if (method === "POST" && message.path === "/translate-cues") {
+    const key = Performance.translationRequestKey(message.body);
+    if (key) return inFlightTranslations.run(key, () => apiRequest(message));
+  }
+  return apiRequest(message);
+}
+
+function cacheFailure() {
+  return { ok: false, status: 0, code: "cache_unavailable", message: "Translation cache unavailable." };
+}
+
+async function cacheGetMessage(message) {
+  try {
+    const entry = await TranslationCache.cacheGet({
+      videoId: message.videoId,
+      targetLang: message.targetLang,
+      model: message.model || null,
+      version: message.version || TranslationCache.CACHE_VERSION,
+    });
+    return { ok: true, entry: entry || null };
+  } catch (_err) {
+    return cacheFailure();
+  }
+}
+
+async function cachePutMessage(message) {
+  try {
+    const result = await TranslationCache.cachePut({
+      videoId: message.videoId,
+      targetLang: message.targetLang,
+      model: message.model,
+      version: message.version || TranslationCache.CACHE_VERSION,
+      cues: message.cues,
+      translations: message.translations,
+      sourceKind: message.sourceKind,
+      captionMeta: message.captionMeta,
+    });
+    return { ok: true, key: result.key || "", stored: result.stored !== false, evicted: result.evicted || [] };
+  } catch (_err) {
+    return cacheFailure();
+  }
+}
+
+async function cacheClearMessage() {
+  try {
+    const cleared = await TranslationCache.cacheClear();
+    return { ok: true, cleared };
+  } catch (_err) {
+    return cacheFailure();
+  }
+}
+
 async function handleMessage(message, sender) {
   if (!message || typeof message !== "object") return apiError("bad_request", "");
-  if (message.type === "api") return apiRequest(message);
+  if (message.type === "api") return relayApi(message);
+  if (message.type === "cacheGet") return cacheGetMessage(message);
+  if (message.type === "cachePut") return cachePutMessage(message);
+  if (message.type === "cacheClear") return cacheClearMessage();
   if (message.type === "fetchCaptionTrack") return fetchCaptionTrack(message);
   if (message.type === "playerResponse") {
     const tabId = sender && sender.tab && sender.tab.id;

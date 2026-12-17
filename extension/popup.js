@@ -39,6 +39,8 @@ const els = {
   textOutline: document.getElementById("textOutline"),
   bold: document.getElementById("bold"),
   shortcutsEnabled: document.getElementById("shortcutsEnabled"),
+  clearCache: document.getElementById("clearCache"),
+  cacheFeedback: document.getElementById("cacheFeedback"),
   resetDefaults: document.getElementById("resetDefaults"),
   modeRadios: Array.from(document.querySelectorAll('input[name="displayMode"]')),
   previewBox: document.getElementById("previewBox"),
@@ -290,9 +292,42 @@ function applyLanguage(lang) {
     els.copyDiagnostics.dataset.copied = "false";
     els.copyDiagnostics.textContent = t("copyDiagnostics");
   }
+  renderCacheFeedback();
   renderHealthStatus();
   renderCaptionStatus(lastCaptionStatus);
   renderPreview();
+}
+
+let cacheBusy = false;
+let cacheFeedbackState = null;
+
+function renderCacheFeedback() {
+  if (!els.cacheFeedback) return;
+  if (!cacheFeedbackState) {
+    els.cacheFeedback.hidden = true;
+    els.cacheFeedback.textContent = "";
+    els.cacheFeedback.dataset.state = "";
+    return;
+  }
+  els.cacheFeedback.hidden = false;
+  els.cacheFeedback.textContent = t(cacheFeedbackState.key);
+  els.cacheFeedback.dataset.state = cacheFeedbackState.state || "";
+}
+
+async function clearTranslationCache() {
+  if (!els.clearCache || cacheBusy) return;
+  cacheBusy = true;
+  els.clearCache.disabled = true;
+  els.clearCache.textContent = t("cacheClearing");
+  const res = await sendMessage({ type: "cacheClear" });
+  cacheBusy = false;
+  els.clearCache.disabled = false;
+  els.clearCache.textContent = t("clearCache");
+  cacheFeedbackState =
+    res && res.ok
+      ? { key: "cacheCleared", state: "ok" }
+      : { key: "cacheClearFailed", state: "error" };
+  renderCacheFeedback();
 }
 
 function getActiveTab() {
@@ -623,6 +658,11 @@ function bindControls() {
   els.shortcutsEnabled.addEventListener("change", () => {
     save({ shortcutsEnabled: els.shortcutsEnabled.checked });
   });
+  if (els.clearCache) {
+    els.clearCache.addEventListener("click", () => {
+      clearTranslationCache();
+    });
+  }
   els.modeRadios.forEach((radio) => {
     radio.addEventListener("change", () => {
       if (!radio.checked) return;
