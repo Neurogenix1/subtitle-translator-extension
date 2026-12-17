@@ -84,8 +84,10 @@ def test_generation_downloads_transcribes_saves_and_translates(settings, fake_pr
     assert job["stage"] == "done"
     assert job["progress"] == 100
     assert job["message"] == "Subtitles ready."
-    assert [cue["text"] for cue in job["cues"]] == ["ترجمه Hello everyone", "ترجمه Welcome back"]
-    assert [cue["id"] for cue in job["cues"]] == [1, 2]
+    assert "cues" not in job
+    translated = store.load_translations("dQw4w9WgXcQ", "fa")
+    assert [translated[key]["text"] for key in ("1", "2")] == ["ترجمه Hello everyone", "ترجمه Welcome back"]
+    assert [translated[key]["status"] for key in ("1", "2")] == ["ok", "ok"]
     assert len(fake_provider.calls) == 1
     # Transcript persisted for reuse, plus the translation cache.
     assert store.load_transcript("dQw4w9WgXcQ") == TRANSCRIPT
@@ -108,7 +110,9 @@ def test_generation_reuses_saved_transcript_without_downloading(settings, fake_p
 
     assert job["status"] == "done"
     assert job["target_lang"] == "ar"
-    assert [cue["text"] for cue in job["cues"]] == ["ترجمه Hello everyone", "ترجمه Welcome back"]
+    assert "cues" not in job
+    translated = store.load_translations("dQw4w9WgXcQ", "ar")
+    assert [translated[key]["text"] for key in ("1", "2")] == ["ترجمه Hello everyone", "ترجمه Welcome back"]
     assert (settings.cache_dir / "translations" / "dQw4w9WgXcQ__ar.json").exists()
     messages = fake_provider.calls[0]
     assert "Arabic" in messages[0]["content"]
@@ -195,7 +199,9 @@ def test_generation_collects_warnings_and_continues(settings, fake_provider, mon
     job = new_job()
     asyncio.run(fallback.run_generation_job(settings, store, job))
     assert job["status"] == "done"
-    assert [cue["text"] for cue in job["cues"]] == ["ترجمه Hello everyone", "ترجمه Welcome back"]
+    assert "cues" not in job
+    translated = store.load_translations("dQw4w9WgXcQ", "fa")
+    assert [translated[key]["text"] for key in ("1", "2")] == ["ترجمه Hello everyone", "ترجمه Welcome back"]
     assert any(warning["code"] == "disk_full" for warning in job["warnings"])
 
 

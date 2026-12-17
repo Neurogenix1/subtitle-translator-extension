@@ -282,6 +282,28 @@ async def fetch_captions(settings: Settings, video_id: str, lang: str | None = N
 # -------------------------------------------------------------- audio → transcript
 
 
+def _probe_video_duration(settings: Settings, video_id: str) -> float | None:
+    """Read lightweight video metadata without downloading to enforce the long-video limit early."""
+    opts = _proxy_opts(settings)
+    opts.update({"skip_download": True})
+    url = f"https://www.youtube.com/watch?v={video_id}"
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+    except Exception as exc:
+        logger.info("Duration probe failed for %s: %s", video_id, _safe_error(exc, settings))
+        return None
+    if not isinstance(info, dict):
+        return None
+    if info.get("entries"):
+        info = next(iter(info["entries"]), None) or {}
+    try:
+        duration = float(info.get("duration") or 0)
+    except (TypeError, ValueError):
+        return None
+    return duration if duration > 0 else None
+
+
 def _download_audio(settings: Settings, video_id: str, workdir: Path, on_progress: Callable[[float], None] | None) -> tuple[Path, float | None]:
     def hook(status: dict) -> None:
         if not on_progress:
@@ -577,10 +599,18 @@ async def transcribe_video(
 
     with tempfile.TemporaryDirectory(prefix="ytst_") as tmp:
         workdir = Path(tmp)
+        probed_duration = await asyncio.to_thread(_probe_video_duration, settings, video_id)
+        ensure_duration_allowed(probed_duration)
         audio_path, known_duration = await asyncio.to_thread(_download_audio, settings, video_id, workdir, on_download)
         ensure_duration_allowed(known_duration)
+        actual_duration = await asyncio.to_thread(_probe_duration, audio_path, known_duration)
+        ensure_duration_allowed(actual_duration)
         chunks, duration = await asyncio.to_thread(
-            _split_audio, audio_path, workdir, settings.stt_chunk_seconds, known_duration
+            _split_audio,
+            audio_path,
+            workdir,
+            settings.stt_chunk_seconds,
+            actual_duration if actual_duration is not None else known_duration,
         )
         ensure_duration_allowed(duration)
         total_chunks = len(chunks)

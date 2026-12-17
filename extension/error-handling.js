@@ -563,7 +563,11 @@
     maxRetryAfterSec = 60,
   } = {}) {
     const canonical = normalizeCode(code);
-    if (canonical === "quota_exceeded" && Number(status) === 429 && Number.isFinite(Number(retryAfter))) {
+    const isRateLimit =
+      canonical === "rate_limited" || (canonical === "quota_exceeded" && Number(status) === 429);
+    const hasRetryAfter =
+      retryAfter !== null && retryAfter !== undefined && retryAfter !== "" && Number.isFinite(Number(retryAfter));
+    if (isRateLimit && hasRetryAfter) {
       const seconds = Math.max(0, Math.min(Number(maxRetryAfterSec), Number(retryAfter)));
       return Math.round(seconds * 1000);
     }
@@ -584,6 +588,11 @@
     if (!Number.isFinite(Number(attempt)) || Number(attempt) >= Number(maxAttempts)) return false;
     const canonical = normalizeCode(code, catalogue);
     if (RETRYABLE_TRANSPORT_CODES.has(canonical)) return true;
+    if (canonical === "rate_limited") {
+      if (retryAfter == null || retryAfter === "") return true;
+      const seconds = Number(retryAfter);
+      return Number.isFinite(seconds) && seconds >= 0 && seconds <= maxRetryAfterSec;
+    }
     if (canonical === "quota_exceeded" && Number(status) === 429) {
       if (retryAfter == null) return true;
       const seconds = Number(retryAfter);

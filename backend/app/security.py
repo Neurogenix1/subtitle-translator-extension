@@ -369,13 +369,28 @@ async def _send_json(
     await send({"type": "http.response.body", "body": body})
 
 
+_STATUS_POLL_PATH_RE = re.compile(r"^/generate-subtitles/[^/]+$")
+
+
+def is_generation_status_poll(method: str, path: str) -> bool:
+    """True for GET /generate-subtitles/{job_id} polling requests."""
+    return str(method or "").upper() == "GET" and bool(_STATUS_POLL_PATH_RE.fullmatch(str(path or "")))
+
+
 class PairingAuthMiddleware:
     """Require `Authorization: Bearer <pairing-token>` except for GET /health."""
 
-    def __init__(self, app: Any, token_store: PairingTokenStore, limiter: SlidingWindowRateLimiter):
+    def __init__(
+        self,
+        app: Any,
+        token_store: PairingTokenStore,
+        limiter: SlidingWindowRateLimiter,
+        poll_limiter: SlidingWindowRateLimiter | None = None,
+    ):
         self.app = app
         self.token_store = token_store
         self.limiter = limiter
+        self.poll_limiter = poll_limiter
         self.logger = logging.getLogger("ytst.security")
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
@@ -390,7 +405,11 @@ class PairingAuthMiddleware:
 
         client = scope.get("client") or ("local", 0)
         client_key = str(client[0] if client else "local")
-        allowed, retry_after = self.limiter.check(client_key)
+        # Generation status polling has its own budget so frequent polls cannot
+        # exhaust the shared budget for mutations/auth or other endpoints.
+        use_poll_limiter = self.poll_limiter is not None and is_generation_status_poll(method, path)
+        limiter = self.poll_limiter if use_poll_limiter else self.limiter
+        allowed, retry_after = limiter.check(client_key)
         if not allowed:
             await _send_json(
                 send,

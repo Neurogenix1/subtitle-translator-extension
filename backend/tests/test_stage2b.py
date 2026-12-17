@@ -405,6 +405,8 @@ def test_transcribe_video_reuses_cached_stt_chunks_and_reports_empty(settings, m
             chunks.append((path, offset, duration))
         return chunks, 20.0
 
+    monkeypatch.setattr(youtube, "_probe_video_duration", lambda _settings, _video_id: None)
+    monkeypatch.setattr(youtube, "_probe_duration", lambda _path, fallback: fallback)
     monkeypatch.setattr(youtube, "_download_audio", fake_download)
     monkeypatch.setattr(youtube, "_split_audio", fake_split)
 

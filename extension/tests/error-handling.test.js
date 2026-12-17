@@ -321,6 +321,28 @@ test("retry helpers cap attempts, use backoff and only retry idempotent requests
   assert.equal(Errors.isIdempotentRequest("POST", "/generate-subtitles"), false);
 });
 
+test("rate_limited polling errors are retryable with Retry-After and backoff", () => {
+  assert.equal(
+    Errors.shouldAutoRetry({ code: "rate_limited", status: 429, retryAfter: 2, attempt: 1, maxAttempts: 3 }),
+    true
+  );
+  assert.equal(
+    Errors.shouldAutoRetry({ code: "rate_limited", status: 429, retryAfter: null, attempt: 1, maxAttempts: 3 }),
+    true
+  );
+  assert.equal(
+    Errors.shouldAutoRetry({ code: "rate_limited", status: 429, retryAfter: 120, attempt: 1, maxAttempts: 3 }),
+    false
+  );
+  assert.equal(
+    Errors.shouldAutoRetry({ code: "rate_limited", status: 429, retryAfter: 2, attempt: 3, maxAttempts: 3 }),
+    false
+  );
+  assert.equal(Errors.retryDelayMs({ code: "rate_limited", status: 429, retryAfter: 7 }), 7000);
+  assert.equal(Errors.retryDelayMs({ code: "rate_limited", status: 429, retryAfter: 120 }), 60000);
+  assert.equal(Errors.retryDelayMs({ code: "rate_limited", status: 429, attempt: 2 }), 2000);
+});
+
 test("recoveryFor builds action buttons for each action kind", () => {
   assert.deepEqual(
     Errors.recoveryFor("backend_unreachable", { catalogue }).buttons.map((b) => b.id),

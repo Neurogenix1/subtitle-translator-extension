@@ -733,6 +733,17 @@ test("repeated SPA navigation creates and disposes per-page resources without le
 
 // ---------------------------------------------------------------- source / manifest wiring
 
+test("pollDelayMs starts at 1s and grows to a 3s cap", () => {
+  assert.equal(typeof Perf.pollDelayMs, "function");
+  assert.equal(Perf.pollDelayMs(0), 1000);
+  assert.equal(Perf.pollDelayMs(1), 1500);
+  assert.equal(Perf.pollDelayMs(2), 2250);
+  assert.equal(Perf.pollDelayMs(3), 3000);
+  assert.equal(Perf.pollDelayMs(99), 3000);
+  assert.equal(Perf.pollDelayMs(-5), 1000);
+  assert.equal(Perf.pollDelayMs(1, { initialMs: 1000, maxMs: 3000 }), 1500);
+});
+
 test("manifest and service worker load Stage 6 modules in order", () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, "manifest.json"), "utf8"));
   const content = manifest.content_scripts.find((entry) => (entry.js || []).includes("content.js"));
@@ -769,6 +780,10 @@ test("content, background and popup wire Stage 6 performance features", () => {
   assert.ok(!content.includes('setInterval(onUrlMaybeChanged'));
   assert.ok(!content.includes('window.addEventListener("message"'));
   assert.ok(content.includes("renderNow()"));
+  assert.ok(content.includes("Performance.pollDelayMs"));
+  assert.ok(!content.includes("await sleep(700)"));
+  assert.ok(!content.includes("job.cues"));
+  assert.ok(content.includes('failure.code === "rate_limited"'));
 
   const background = fs.readFileSync(path.join(ROOT, "background.js"), "utf8");
   assert.ok(background.includes("createInFlightDeduper"));

@@ -189,11 +189,11 @@ def fake_job(monkeypatch):
     async def runner(settings, store, job):
         runs.append(job["job_id"])
         state["job"] = job
+        store.save_transcript(job["video_id"], CUE_BATCH, duration=4.0, language="english")
         job["status"] = "done"
         job["stage"] = "done"
         job["progress"] = 100
         job["message"] = "Subtitles ready."
-        job["cues"] = [{**cue, "text": "ترجمه " + cue["text"]} for cue in CUE_BATCH]
 
     monkeypatch.setattr(main, "run_generation_job", runner)
     return runs, state
@@ -221,10 +221,13 @@ def test_generate_subtitles_job_lifecycle(api, fake_job):
     done = _poll(client, job_id)
     assert done["status"] == "done"
     assert done["progress"] == 100
-    assert done["cues"][0]["text"] == "ترجمه Hello"
+    assert "cues" not in done
     assert runs == [job_id]
     # Internal keys (if any) must never be exposed in the polling response.
     assert all(not key.startswith("_") for key in done)
+    transcript = client.get("/generated-subtitles/dQw4w9WgXcQ")
+    assert transcript.status_code == 200
+    assert [cue["text"] for cue in transcript.json()["cues"]] == ["Hello", "World"]
 
     missing = client.get("/generate-subtitles/doesnotexist")
     assert missing.status_code == 404

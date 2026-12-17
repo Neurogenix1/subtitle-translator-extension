@@ -6,6 +6,7 @@ import asyncio
 from contextlib import asynccontextmanager
 import logging
 import re
+import time
 import uuid
 from typing import Any
 
@@ -114,10 +115,80 @@ def _http_error(status_code: int, code: str, message: str, headers: dict[str, st
 
 APP_VERSION = "0.3.0"
 
+# Job status entries stay metadata-only; generated cues are read from the
+# transcript/translation stores via /generated-subtitles/{video_id}.
+JOB_TTL_SECONDS = 3600
+MAX_JOBS = 100
+STATUS_POLL_RATE_MULTIPLIER = 4
+_TERMINAL_JOB_STATUSES = frozenset({"done", "error", "cancelled"})
+_JOB_PUBLIC_FIELDS = (
+    "job_id",
+    "video_id",
+    "target_lang",
+    "status",
+    "stage",
+    "progress",
+    "message",
+    "warnings",
+    "error",
+    "retry_after",
+)
+
 
 def _job_view(job: dict) -> dict:
-    view = {key: value for key, value in job.items() if not key.startswith("_")}
-    return view
+    """Return only the stable metadata fields allowed in status responses."""
+    return {key: job[key] for key in _JOB_PUBLIC_FIELDS if key in job}
+
+
+def _prune_jobs(
+    jobs: dict[str, dict],
+    active: dict[str, str] | None = None,
+    *,
+    now: float | None = None,
+    ttl_seconds: int = JOB_TTL_SECONDS,
+    max_jobs: int = MAX_JOBS,
+) -> int:
+    """Evict expired/oldest terminal jobs and drop dangling active-job links."""
+    current_time = time.time() if now is None else float(now)
+    removed = 0
+
+    def is_terminal(job: dict) -> bool:
+        return str(job.get("status") or "") in _TERMINAL_JOB_STATUSES
+
+    # TTL: terminal jobs older than the retention window are discarded.
+    for job_id, job in list(jobs.items()):
+        if not is_terminal(job):
+            continue
+        finished = job.get("_finished_at")
+        if not isinstance(finished, (int, float)):
+            finished = current_time
+        if current_time - float(finished) >= ttl_seconds:
+            jobs.pop(job_id, None)
+            removed += 1
+
+    # Max-size: evict the oldest terminal jobs first; active jobs are kept.
+    if len(jobs) > max_jobs:
+        terminal: list[tuple[float, int, str]] = []
+        for index, (job_id, job) in enumerate(jobs.items()):
+            if not is_terminal(job):
+                continue
+            finished = job.get("_finished_at")
+            score = float(finished) if isinstance(finished, (int, float)) else 0.0
+            terminal.append((score, index, job_id))
+        terminal.sort()
+        overflow = len(jobs) - max_jobs
+        for _score, _index, job_id in terminal:
+            if overflow <= 0:
+                break
+            jobs.pop(job_id, None)
+            removed += 1
+            overflow -= 1
+
+    if active is not None:
+        for key, job_id in list(active.items()):
+            if job_id not in jobs:
+                active.pop(key, None)
+    return removed
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -128,6 +199,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     token_store = PairingTokenStore(settings.pairing_token_file)
     rate_limiter = SlidingWindowRateLimiter(
         settings.rate_limit_requests,
+        settings.rate_limit_window_seconds,
+    )
+    poll_rate_limiter = SlidingWindowRateLimiter(
+        settings.rate_limit_requests * STATUS_POLL_RATE_MULTIPLIER,
         settings.rate_limit_window_seconds,
     )
 
@@ -158,7 +233,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # headers are present on auth/rate-limit/size error responses and preflights
     # are answered before authentication.
     app.add_middleware(RequestSizeLimitMiddleware, max_bytes=settings.max_request_bytes)
-    app.add_middleware(PairingAuthMiddleware, token_store=token_store, limiter=rate_limiter)
+    app.add_middleware(
+        PairingAuthMiddleware,
+        token_store=token_store,
+        limiter=rate_limiter,
+        poll_limiter=poll_rate_limiter,
+    )
     app.add_middleware(
         CORSMiddleware,
         allow_origins=[settings.extension_origin, YOUTUBE_ORIGIN],
@@ -175,6 +255,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.translate_inflight = {}
     app.state.token_store = token_store
     app.state.rate_limiter = rate_limiter
+    app.state.poll_rate_limiter = poll_rate_limiter
 
     @app.get("/health")
     async def health() -> dict:
@@ -309,11 +390,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         limit_seconds = max(1, int(settings.max_video_minutes)) * 60
         if req.duration_seconds is not None and req.duration_seconds > limit_seconds and not req.confirm_long:
             raise _http_error(422, "video_too_long", catalog_message("video_too_long", "en"))
+        # Leave room for the new job so completed jobs are evicted before rejecting.
+        _prune_jobs(jobs, active, max_jobs=MAX_JOBS - 1)
         key = f"{req.video_id}:{req.target_lang}"
         existing_id = active.get(key)
         if existing_id and existing_id in jobs:
             job = jobs[existing_id]
             return JSONResponse(status_code=202, content={"job_id": existing_id, "status": job["status"]})
+        if len(jobs) >= MAX_JOBS:
+            raise _http_error(
+                429,
+                "rate_limited",
+                catalog_message("rate_limited", "en"),
+                {"Retry-After": "5"},
+            )
 
         job_id = uuid.uuid4().hex[:12]
         job = {
@@ -335,7 +425,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             tasks.discard(done_task)
             if active.get(key) == job_id:
                 active.pop(key, None)
+            finished_job = jobs.get(job_id)
+            if finished_job is not None:
+                finished_job["_finished_at"] = time.time()
             if done_task.cancelled():
+                if finished_job is not None and finished_job.get("status") not in _TERMINAL_JOB_STATUSES:
+                    finished_job["status"] = "error"
+                    finished_job["error"] = {
+                        "code": "internal_error",
+                        "message": catalog_message("internal_error", "en"),
+                    }
+                _prune_jobs(jobs, active)
                 return
             exc = done_task.exception()
             if exc is not None and jobs.get(job_id, {}).get("status") != "error":
@@ -345,13 +445,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "code": "internal_error",
                     "message": catalog_message("internal_error", "en"),
                 }
+                jobs[job_id]["_finished_at"] = time.time()
+            _prune_jobs(jobs, active)
 
         task.add_done_callback(_cleanup)
         return JSONResponse(status_code=202, content={"job_id": job_id, "status": "queued"})
 
     @app.get("/generate-subtitles/{job_id}")
     async def generation_status_endpoint(job_id: str, request: Request) -> dict:
-        job = request.app.state.jobs.get(job_id)
+        jobs: dict[str, dict] = request.app.state.jobs
+        active: dict[str, str] = request.app.state.active_jobs
+        _prune_jobs(jobs, active)
+        job = jobs.get(job_id)
         if not job:
             raise _http_error(404, "job_not_found", catalog_message("job_lost", "en"))
         return _job_view(job)

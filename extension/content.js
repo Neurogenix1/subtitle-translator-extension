@@ -268,7 +268,14 @@
       if (Number(res.status) === 402) variant = "payment";
       else if (Number(res.status) === 429) variant = "rate_limit";
     }
-    const retryAfter = Number.isFinite(Number(res.retryAfter)) ? Math.max(0, Number(res.retryAfter)) : null;
+    const rawRetryAfter = res.retryAfter;
+    const retryAfter =
+      rawRetryAfter !== null &&
+      rawRetryAfter !== undefined &&
+      rawRetryAfter !== "" &&
+      Number.isFinite(Number(rawRetryAfter))
+        ? Math.max(0, Number(rawRetryAfter))
+        : null;
     return {
       code,
       rawCode,
@@ -2002,7 +2009,7 @@
     const cat = currentCatalogue();
     const lang = uiLang();
     const canonical = normalizeCode(code, cat);
-    const rateLimited = canonical === "quota_exceeded" && Number(status) === 429;
+    const rateLimited = canonical === "rate_limited" || (canonical === "quota_exceeded" && Number(status) === 429);
     const labelKey = rateLimited ? "rateLimitedIn" : "retryingIn";
     const deadline = Date.now() + Math.max(0, Number(delayMs) || 0);
     if (deadline <= Date.now()) return false;
@@ -2919,27 +2926,29 @@
   async function handleGenerationRateLimit(gen, failure, options) {
     if (isStale(gen) || state.contextInvalidated) return;
     const maxAutoRetries = 2;
-    if (state.generationAutoRetries < maxAutoRetries && failure.retryAfter != null) {
-      const retryAfter = Number(failure.retryAfter);
-      if (Number.isFinite(retryAfter) && retryAfter >= 0 && retryAfter <= 60) {
-        const delayMs = retryDelayMs({
-          code: failure.code,
-          status: 429,
-          retryAfter,
-          attempt: state.generationAutoRetries + 1,
-        });
-        const cancelled = await waitBeforeRetry({
-          delayMs,
-          gen,
-          code: failure.code,
-          status: 429,
-        });
-        if (isStale(gen) || state.contextInvalidated) return;
-        if (!cancelled) {
-          state.generationAutoRetries += 1;
-          startGeneration(gen, options);
-          return;
-        }
+    const hasRetryAfter = failure.retryAfter != null && Number.isFinite(Number(failure.retryAfter));
+    const retryAfter = hasRetryAfter ? Number(failure.retryAfter) : null;
+    const canWait =
+      retryAfter == null ? failure.code === "rate_limited" : retryAfter >= 0 && retryAfter <= 60;
+    if (state.generationAutoRetries < maxAutoRetries && canWait) {
+      const status = Number.isFinite(Number(failure.status)) && Number(failure.status) > 0 ? Number(failure.status) : 429;
+      const delayMs = retryDelayMs({
+        code: failure.code,
+        status,
+        retryAfter,
+        attempt: state.generationAutoRetries + 1,
+      });
+      const cancelled = await waitBeforeRetry({
+        delayMs,
+        gen,
+        code: failure.code,
+        status,
+      });
+      if (isStale(gen) || state.contextInvalidated) return;
+      if (!cancelled) {
+        state.generationAutoRetries += 1;
+        startGeneration(gen, options);
+        return;
       }
     }
     showGenerationError(gen, failure, { generationOptions: options });
@@ -2981,7 +2990,10 @@
         });
         return;
       }
-      if (failure.code === "quota_exceeded" && failure.status === 429) {
+      if (
+        (failure.code === "quota_exceeded" && failure.status === 429) ||
+        failure.code === "rate_limited"
+      ) {
         await handleGenerationRateLimit(gen, failure, saved);
         return;
       }
@@ -2998,15 +3010,19 @@
       return;
     }
 
+    let pollAttempt = 0;
+    let pollTransientFailures = 0;
+    let pollRateLimitWaits = 0;
     for (;;) {
-      await sleep(700);
+      await sleep(Performance.pollDelayMs(pollAttempt));
+      pollAttempt += 1;
       if (isStale(gen) || state.contextInvalidated) return;
       const jr = await requestWithRetry(
         "GET",
         `/generate-subtitles/${encodeURIComponent(jobId)}`,
         undefined,
         15000,
-        { gen, maxAttempts: 3 }
+        { gen, maxAttempts: 1 }
       );
       if (isStale(gen) || state.contextInvalidated) return;
       if (jr && jr.cancelled) return;
@@ -3021,9 +3037,58 @@
           );
           return;
         }
+        // Poll throttling is temporary: honor Retry-After (or back off) and keep
+        // polling the same job instead of failing the generation.
+        if (failure.code === "rate_limited" && pollRateLimitWaits < 5) {
+          pollRateLimitWaits += 1;
+          const delayMs = retryDelayMs({
+            code: failure.code,
+            status: 429,
+            retryAfter: failure.retryAfter,
+            attempt: pollRateLimitWaits,
+            baseMs: 1000,
+            maxMs: 8000,
+          });
+          const cancelled = await waitBeforeRetry({
+            delayMs,
+            gen,
+            code: failure.code,
+            status: 429,
+          });
+          hideRetryNotice();
+          if (cancelled || isStale(gen) || state.contextInvalidated) return;
+          continue;
+        }
+        const transient =
+          failure.code === "request_timeout" ||
+          failure.code === "provider_unreachable" ||
+          failure.code === "backend_unreachable";
+        if (transient && pollTransientFailures < 3) {
+          pollTransientFailures += 1;
+          const delayMs = retryDelayMs({
+            code: failure.code,
+            status: failure.status,
+            retryAfter: null,
+            attempt: pollTransientFailures,
+            baseMs: 1000,
+            maxMs: 8000,
+          });
+          const cancelled = await waitBeforeRetry({
+            delayMs,
+            gen,
+            code: failure.code,
+            status: failure.status,
+          });
+          hideRetryNotice();
+          if (cancelled || isStale(gen) || state.contextInvalidated) return;
+          continue;
+        }
         showGenerationError(gen, failure, { generationOptions: saved });
         return;
       }
+      hideRetryNotice();
+      pollTransientFailures = 0;
+      pollRateLimitWaits = 0;
       const job = jr.data || {};
       if (Array.isArray(job.warnings) && job.warnings.length) displayWarnings(job.warnings);
       if (job.status === "done") {
@@ -3051,27 +3116,12 @@
             return;
           }
         }
-        // Fallback if the transcript endpoint hiccuped: the job itself already carries translated cues.
-        const doneCues = cleanCues(job.cues || []);
-        if (!doneCues.length) {
-          showGenerationError(
-            gen,
-            { code: "internal_error", message: localizedError("internal_error").message },
-            { generationOptions: saved }
-          );
-          return;
-        }
-        clearErrorUi();
-        hidePrompt();
-        state.sourceCues = doneCues;
-        state.sourceKind = "generated_translated";
-        state.captionMeta = { strategy: "generated", auto: null, lang: "", kind: "" };
-        state.translated = new Map(doneCues.map((cue) => [cue.id, cue.text]));
-        state.failedCueIds = new Set();
-        setMode("ready");
-        state.renderKey = null;
-        setBadge(tr("subtitlesReady"), "success");
-        renderNow();
+        // Job status stays metadata-only; cues must come from the transcript endpoint.
+        showGenerationError(
+          gen,
+          { code: "internal_error", message: localizedError("internal_error").message },
+          { generationOptions: saved }
+        );
         return;
       }
       if (job.status === "error") {
@@ -3108,7 +3158,10 @@
           });
           return;
         }
-        if (code === "quota_exceeded" && variant === "rate_limit" && retryAfter != null) {
+        if (
+          (code === "quota_exceeded" && variant === "rate_limit" && retryAfter != null) ||
+          code === "rate_limited"
+        ) {
           await handleGenerationRateLimit(gen, failure, saved);
           return;
         }

@@ -69,6 +69,20 @@
     ].join("|");
   }
 
+  // ---------------------------------------------------------------- generation polling
+
+  // Adaptive status polling: start at 1s and grow gradually to a 3s cap so
+  // long jobs produce fewer status requests without delaying early feedback.
+  function pollDelayMs(attempt, { initialMs = 1000, maxMs = 3000, factor = 1.5 } = {}) {
+    const n = Math.max(0, Math.floor(Number(attempt) || 0));
+    const initial = Math.max(0, Number(initialMs) || 0);
+    const cap = Math.max(initial, Number(maxMs) || 0);
+    const growth = Math.max(1, Number(factor) || 1);
+    const raw = initial * Math.pow(growth, n);
+    if (!Number.isFinite(raw)) return cap;
+    return Math.min(cap, Math.round(raw));
+  }
+
   // ---------------------------------------------------------------- translation order
 
   // Pick the next batch of untranslated cues, preferring the cue at/after the
@@ -293,6 +307,7 @@
   return {
     shouldRunRenderLoop,
     buildRenderKey,
+    pollDelayMs,
     pickTranslationBatch,
     translationRequestKey,
     createInFlightDeduper,

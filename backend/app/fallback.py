@@ -136,7 +136,7 @@ async def run_generation_job(settings: Settings, store: CacheStore, job: dict) -
                 progress=max(int(job.get("progress") or 0), 76),
                 message=f"Translating subtitles into {language_name(target_lang)}...",
             )
-            cues, _ = await translate_cues(
+            await translate_cues(
                 settings,
                 store,
                 video_id,
@@ -150,7 +150,8 @@ async def run_generation_job(settings: Settings, store: CacheStore, job: dict) -
 
         if warnings:
             job["warnings"] = warnings
-        update(status="done", stage="done", progress=100, message="Subtitles ready.", cues=cues, error=None)
+        # Cues live in the transcript/translation stores; status payloads stay metadata-only.
+        update(status="done", stage="done", progress=100, message="Subtitles ready.", error=None)
     except (ProviderError, TranslationError, FallbackError, CaptionsError) as exc:
         code = normalize_code(getattr(exc, "code", "internal_error"))
         safe_message = redact_text(exc.message)
