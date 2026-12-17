@@ -355,6 +355,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise _http_error(exc.status_code, normalize_code(exc.code), exc.message) from None
         return result
 
+    @app.post("/cache/clear")
+    async def clear_cache_endpoint() -> dict:
+        cleared = store.clear_all()
+        total = sum(cleared.values())
+        logger.info(
+            "Cleared backend cache: %d translation(s), %d transcript(s), %d chunk(s)",
+            cleared["translations"],
+            cleared["transcripts"],
+            cleared["chunks"],
+        )
+        return {"ok": True, "scope": "backend", "cleared": cleared, "total": total}
+
     @app.delete("/cache/translations/{video_id}")
     async def clear_translation_cache_endpoint(video_id: str, target_lang: str | None = None) -> dict:
         try:

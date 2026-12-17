@@ -24,7 +24,7 @@
     },
     {
       "matches": ["https://www.youtube.com/*"],
-      "js": ["caption-parsers.js", "native-captions.js", "player-layout.js", "subtitle-controls.js", "error-handling.js", "performance.js", "translation-cache.js", "content.js"],
+      "js": ["caption-parsers.js", "native-captions.js", "player-layout.js", "subtitle-controls.js", "error-handling.js", "performance.js", "url-policy.js", "translation-cache.js", "content.js"],
       "run_at": "document_idle"
     }
   ],

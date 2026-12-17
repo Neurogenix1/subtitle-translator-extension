@@ -345,7 +345,7 @@ function renderCacheFeedback() {
     return;
   }
   els.cacheFeedback.hidden = false;
-  els.cacheFeedback.textContent = t(cacheFeedbackState.key);
+  els.cacheFeedback.textContent = t(cacheFeedbackState.key, cacheFeedbackState.vars);
   els.cacheFeedback.dataset.state = cacheFeedbackState.state || "";
 }
 
@@ -422,10 +422,36 @@ async function clearTranslationCache() {
   cacheBusy = false;
   els.clearCache.disabled = false;
   els.clearCache.textContent = t("clearCache");
-  cacheFeedbackState =
-    res && res.ok
-      ? { key: "cacheCleared", state: "ok" }
-      : { key: "cacheClearFailed", state: "error" };
+  if (res && res.ok) {
+    const cleared = res.cleared || {};
+    const count = (value) => {
+      const n = Number(value);
+      return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+    };
+    cacheFeedbackState = {
+      key: "cacheCleared",
+      state: "ok",
+      vars: {
+        extension: count(cleared.extension),
+        translations: count(cleared.translations),
+        transcripts: count(cleared.transcripts),
+        chunks: count(cleared.chunks),
+      },
+    };
+  } else if (res && res.partial) {
+    const cleared = res.cleared || {};
+    const extensionCount = Number(cleared.extension);
+    cacheFeedbackState = {
+      key: "cacheClearPartial",
+      state: "error",
+      vars: {
+        extension: Number.isFinite(extensionCount) && extensionCount > 0 ? Math.floor(extensionCount) : 0,
+        message: res.message || t("cacheClearFailed"),
+      },
+    };
+  } else {
+    cacheFeedbackState = { key: "cacheClearFailed", state: "error" };
+  }
   renderCacheFeedback();
 }
 

@@ -373,6 +373,7 @@
   const Errors = globalThis.YTSTErrors;
   const Performance = globalThis.YTSTPerformance;
   const CacheApi = globalThis.YTSTTranslationCache;
+  const UrlPolicy = globalThis.YTSTUrlPolicy;
   const {
     FALLBACK_CATALOGUE,
     normalizeCode,
@@ -393,10 +394,18 @@
 
   const CAPTURE_SOURCE = "ytst-caption-hook";
   const CONTENT_SOURCE = "ytst-caption-content";
-  const MAX_CAPTURED_TRACKS = 12;
+  const MAX_CAPTURED_TRACKS = UrlPolicy.MAX_CAPTURED_TRACKS;
   const capturedTimedtext = [];
+  let capturedTimedtextBytes = 0;
   const pendingHookReplies = new Map();
   let hookRequestSeq = 0;
+  let hookChannel = "";
+  let hookHelloPromise = null;
+
+  function postToPage(message) {
+    window.postMessage(message, location.origin);
+  }
+
   function captionUrlInfo(raw) {
     try {
       const url = new URL(raw);
@@ -462,36 +471,98 @@
   }
 
   function handleCapturedTimedtext(entry, replay) {
-    if (!entry || typeof entry.url !== "string" || typeof entry.text !== "string" || !entry.text) return;
-    const existing = capturedTimedtext.findIndex((item) => item.url === entry.url);
-    if (existing >= 0) capturedTimedtext.splice(existing, 1);
+    const normalized = UrlPolicy.normalizeCapturedEntry(entry, {
+      videoId: state.videoId,
+      maxTextBytes: UrlPolicy.MAX_CAPTURED_TEXT_BYTES,
+    });
+    if (!normalized) return;
+    const existing = capturedTimedtext.findIndex((item) => item.url === normalized.url);
+    let replacedBytes = 0;
+    if (existing >= 0) {
+      const [removed] = capturedTimedtext.splice(existing, 1);
+      replacedBytes = removed && Number.isFinite(removed.bytes) ? removed.bytes : 0;
+    }
     let cues = [];
     try {
-      cues = parseCaptionPayload(entry.text);
+      cues = parseCaptionPayload(normalized.text);
     } catch (_err) {
       cues = [];
     }
     diag("hook capture", {
       replay: !!replay,
-      ...captionUrlSummary(entry.url),
-      status: entry.status || 200,
-      chars: entry.text.length,
+      ...captionUrlSummary(normalized.url),
+      status: normalized.status,
+      chars: normalized.text.length,
+      bytes: normalized.bytes,
       cues: cues.length,
     });
     capturedTimedtext.unshift({
-      url: entry.url,
-      text: entry.text,
-      status: entry.status || 200,
-      at: entry.at || Date.now(),
+      url: normalized.url,
+      text: normalized.text,
+      status: normalized.status,
+      at: normalized.at,
+      bytes: normalized.bytes,
       cues,
     });
-    while (capturedTimedtext.length > MAX_CAPTURED_TRACKS) capturedTimedtext.pop();
+    capturedTimedtextBytes = Math.max(0, capturedTimedtextBytes - replacedBytes) + normalized.bytes;
+    while (capturedTimedtext.length > MAX_CAPTURED_TRACKS || capturedTimedtextBytes > UrlPolicy.MAX_CAPTURED_TOTAL_BYTES) {
+      const removed = capturedTimedtext.pop();
+      if (!removed) break;
+      capturedTimedtextBytes = Math.max(0, capturedTimedtextBytes - (removed.bytes || 0));
+    }
+  }
+
+  function ensureHookChannel(timeoutMs = 1500) {
+    if (UrlPolicy.isValidHookChannel(hookChannel)) return Promise.resolve(hookChannel);
+    if (hookHelloPromise) return hookHelloPromise;
+    hookHelloPromise = new Promise((resolve) => {
+      const requestId = `ytst-hello-${++hookRequestSeq}`;
+      let timer = null;
+      const cleanupTimer = () => {
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+      };
+      const finish = (value) => {
+        cleanupTimer();
+        hookHelloPromise = null;
+        const channel =
+          value && typeof value === "object" && UrlPolicy.isValidHookChannel(value.channel) ? value.channel : "";
+        if (channel) hookChannel = channel;
+        resolve(channel);
+      };
+      const waitMs = Math.max(300, Math.min(2000, Number(timeoutMs) || 1500));
+      timer = setTimeout(() => {
+        pendingHookReplies.delete(requestId);
+        finish(null);
+      }, waitMs);
+      pendingHookReplies.set(requestId, { kind: "hello", cleanupTimer, resolve: finish });
+      postToPage({ source: CONTENT_SOURCE, type: "hello", requestId });
+    });
+    return hookHelloPromise;
   }
 
   function onWindowMessage(event) {
-    if (event.source !== window) return;
+    if (!event || event.source !== window) return;
+    if (event.origin !== location.origin) return;
+    if (!UrlPolicy.isAllowedYouTubeOrigin(location.origin)) return;
     const data = event.data;
-    if (!data || data.source !== CAPTURE_SOURCE) return;
+    if (!data || typeof data !== "object" || Array.isArray(data) || data.source !== CAPTURE_SOURCE) return;
+    if (data.type === "installed") {
+      if (!UrlPolicy.isValidHookChannel(hookChannel) && !hookHelloPromise) ensureHookChannel(1200);
+      return;
+    }
+    if (!UrlPolicy.isValidHookChannel(data.channel)) return;
+    if (data.type === "hello") {
+      if (!data.requestId) return;
+      const pending = pendingHookReplies.get(data.requestId);
+      if (!pending || pending.kind !== "hello") return;
+      pendingHookReplies.delete(data.requestId);
+      pending.resolve(data);
+      return;
+    }
+    if (!UrlPolicy.isValidHookChannel(hookChannel) || data.channel !== hookChannel) return;
     if (data.type === "timedtext" && data.entry) {
       handleCapturedTimedtext(data.entry, data.replay);
       return;
@@ -505,7 +576,9 @@
 
   globalBag.listen(window, "message", onWindowMessage);
 
-  function hookRequest(payload, timeoutMs = 2500) {
+  async function hookRequest(payload, timeoutMs = 2500) {
+    const channel = await ensureHookChannel(Math.min(timeoutMs, 1500));
+    if (!UrlPolicy.isValidHookChannel(channel)) return null;
     return new Promise((resolve) => {
       const requestId = `ytst-${++hookRequestSeq}`;
       let timer = null;
@@ -520,13 +593,14 @@
         resolve(null);
       }, timeoutMs);
       pendingHookReplies.set(requestId, {
+        kind: "request",
         cleanupTimer,
         resolve: (value) => {
           cleanupTimer();
           resolve(value);
         },
       });
-      window.postMessage({ source: CONTENT_SOURCE, requestId, ...payload }, "*");
+      postToPage({ source: CONTENT_SOURCE, requestId, channel, ...payload });
     });
   }
 
@@ -540,6 +614,36 @@
       }
     }
     pendingHookReplies.clear();
+  }
+
+  async function requestCapturedFromHook(videoId) {
+    if (typeof videoId !== "string" || !UrlPolicy.SAFE_KEY_RE.test(videoId)) return;
+    const channel = await ensureHookChannel(1500);
+    if (!UrlPolicy.isValidHookChannel(channel)) return;
+    postToPage({ source: CONTENT_SOURCE, type: "get-captured", channel, videoId });
+  }
+
+  function notifyHookVideo(videoId) {
+    const wanted = typeof videoId === "string" && UrlPolicy.SAFE_KEY_RE.test(videoId) ? videoId : "";
+    ensureHookChannel(1200)
+      .then((channel) => {
+        if (!UrlPolicy.isValidHookChannel(channel)) return;
+        if (wanted) {
+          postToPage({ source: CONTENT_SOURCE, type: "set-video", channel, videoId: wanted });
+        } else {
+          postToPage({ source: CONTENT_SOURCE, type: "clear-captures", channel });
+        }
+      })
+      .catch(() => {});
+  }
+
+  function onPageHide() {
+    capturedTimedtext.length = 0;
+    capturedTimedtextBytes = 0;
+    clearPendingHookReplies();
+    if (UrlPolicy.isValidHookChannel(hookChannel)) {
+      postToPage({ source: CONTENT_SOURCE, type: "clear-captures", channel: hookChannel });
+    }
   }
 
   function buildJson3Url(baseUrl) {
@@ -633,7 +737,7 @@
     let found = findCapturedCaption(tracks, preferred);
     if (!found) {
       // The hook buffers early responses; ask it to replay anything it saw before this script started.
-      window.postMessage({ source: CONTENT_SOURCE, type: "get-captured", videoId: state.videoId }, "*");
+      await requestCapturedFromHook(state.videoId);
       await sleep(80);
       found = findCapturedCaption(tracks, preferred);
     }
@@ -2379,6 +2483,7 @@
     state.drag = null;
     hideSyncIndicator();
     capturedTimedtext.length = 0;
+    capturedTimedtextBytes = 0;
     if (state.ui) {
       state.ui.subtitles.style.display = "none";
       state.ui.prompt.style.display = "none";
@@ -3242,12 +3347,14 @@
     const videoId = getVideoIdFromUrl();
     if (!videoId) {
       state.videoId = null;
+      notifyHookVideo("");
       setMode("idle");
       hideOverlay();
       stopRenderLoop();
       return;
     }
     state.videoId = videoId;
+    notifyHookVideo(videoId);
     if (!state.settings.enabled) {
       setMode("off");
       hideOverlay();
@@ -3440,7 +3547,7 @@
       // The player response was unreadable: try the hook and transcript before
       // deciding anything. Without a track list we cannot claim "no captions".
       diag("no player response; trying hook buffer then transcript", { videoId });
-      window.postMessage({ source: CONTENT_SOURCE, type: "get-captured", videoId }, "*");
+      await requestCapturedFromHook(videoId);
       await sleep(150);
       let hooked = findCapturedCaption([], null);
       if (!hooked) hooked = await waitForHookedCaption(null, null, gen);
@@ -3498,7 +3605,7 @@
       // The player response explicitly lists no caption tracks. The player may
       // still have served a timedtext response; check the buffer, then the DOM.
       diag("player response lists no caption tracks", { videoId });
-      window.postMessage({ source: CONTENT_SOURCE, type: "get-captured", videoId }, "*");
+      await requestCapturedFromHook(videoId);
       await sleep(150);
       let hooked = findCapturedCaption([], null);
       if (!hooked) {
@@ -3643,6 +3750,7 @@
       state.video = null;
       setMode("idle");
       resetPageState();
+      notifyHookVideo("");
       hideOverlay();
       stopRenderLoop();
       return;
@@ -3818,6 +3926,7 @@
     globalBag.listen(window, "popstate", onUrlMaybeChanged);
     globalBag.listen(window, "keydown", handleShortcutKeydown, true);
     globalBag.listen(document, "visibilitychange", onVisibilityChanged);
+    globalBag.listen(window, "pagehide", onPageHide);
     globalBag.interval(onUrlMaybeChanged, 800);
 
     state.lastHref = location.href;

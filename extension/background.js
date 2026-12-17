@@ -82,11 +82,8 @@ function pairingTokenProblem(token) {
 
 async function apiRequest(message) {
   const path = message.path;
-  const method = String(message.method || "GET").toUpperCase();
-  if (!UrlPolicy.isAllowedBackendPath(path) || method === "CONNECT") {
-    return apiError("bad_request", "", 0);
-  }
-  if (!["GET", "POST"].includes(method)) {
+  const method = typeof message.method === "string" ? message.method : "";
+  if (!UrlPolicy.isAllowedBackendRequest(method, path)) {
     return apiError("bad_request", "", 0);
   }
   const publicRequest = isPublicBackendRequest(method, path);
@@ -155,6 +152,9 @@ function isAllowedCaptionUrl(raw) {
 
 async function fetchCaptionTrack(message) {
   const url = message.url;
+  if (typeof url !== "string" || url.length > UrlPolicy.MAX_CAPTION_URL_LENGTH) {
+    return apiError("bad_request", "Caption URL is not a YouTube timedtext URL.");
+  }
   if (!isAllowedCaptionUrl(url)) return apiError("bad_request", "Caption URL is not a YouTube timedtext URL.");
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 25000);
@@ -256,7 +256,7 @@ async function getPlayerInfo(tabId) {
 }
 
 function relayApi(message) {
-  const method = String(message.method || "GET").toUpperCase();
+  const method = message.method;
   if (method === "POST" && message.path === "/translate-cues") {
     const key = Performance.translationRequestKey(message.body);
     if (key) return inFlightTranslations.run(key, () => apiRequest(message));
@@ -266,6 +266,45 @@ function relayApi(message) {
 
 function cacheFailure() {
   return { ok: false, status: 0, code: "cache_unavailable", message: "Translation cache unavailable." };
+}
+
+function isPlainObject(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isValidVideoId(value) {
+  return typeof value === "string" && UrlPolicy.SAFE_KEY_RE.test(value);
+}
+
+function isValidLang(value) {
+  return typeof value === "string" && UrlPolicy.LANG_RE.test(value);
+}
+
+function isValidModel(value) {
+  return value === undefined || value === null || (typeof value === "string" && value.length <= 200);
+}
+
+function isValidCacheVersion(value) {
+  return value === undefined || (Number.isInteger(value) && value > 0 && value <= 1000);
+}
+
+function isValidCacheGetMessage(message) {
+  return (
+    isValidVideoId(message.videoId) &&
+    isValidLang(message.targetLang) &&
+    isValidModel(message.model) &&
+    isValidCacheVersion(message.version)
+  );
+}
+
+function isValidCachePutMessage(message) {
+  if (!isValidVideoId(message.videoId) || !isValidLang(message.targetLang) || !isValidModel(message.model)) return false;
+  if (!Array.isArray(message.cues)) return false;
+  if (message.translations !== undefined && !isPlainObject(message.translations)) return false;
+  if (message.statuses !== undefined && !isPlainObject(message.statuses)) return false;
+  if (message.sourceKind != null && typeof message.sourceKind !== "string") return false;
+  if (message.captionMeta != null && !isPlainObject(message.captionMeta)) return false;
+  return isValidCacheVersion(message.version);
 }
 
 async function cacheGetMessage(message) {
@@ -302,26 +341,109 @@ async function cachePutMessage(message) {
 }
 
 async function cacheClearMessage() {
+  let extensionCount = 0;
   try {
-    const cleared = await TranslationCache.cacheClear();
-    return { ok: true, cleared };
+    const result = await TranslationCache.cacheClear();
+    const value = Number(result);
+    extensionCount = Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
   } catch (_err) {
     return cacheFailure();
   }
+  const cleared = { extension: extensionCount, translations: 0, transcripts: 0, chunks: 0 };
+  const res = await apiRequest({ method: "POST", path: "/cache/clear", options: { timeoutMs: 15000 } });
+  if (res && res.ok) {
+    const data = isPlainObject(res.data) ? res.data : {};
+    const counts = isPlainObject(data.cleared) ? data.cleared : {};
+    for (const key of ["translations", "transcripts", "chunks"]) {
+      const value = Number(counts[key]);
+      cleared[key] = Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+    }
+    return { ok: true, cleared, backend: { ok: true, status: res.status, data } };
+  }
+  const code = (res && res.code) || "internal_error";
+  const message = (res && res.message) || "";
+  const status = res && Number.isFinite(Number(res.status)) ? Number(res.status) : 0;
+  return {
+    ok: false,
+    partial: true,
+    code,
+    status,
+    message,
+    cleared,
+    backend: { ...(res || {}), ok: false },
+  };
+}
+
+function senderKind(sender) {
+  const expectedId = chrome && chrome.runtime && typeof chrome.runtime.id === "string" ? chrome.runtime.id : "";
+  if (!expectedId) return "";
+  if (UrlPolicy.isAllowedContentScriptSender(sender, expectedId)) return "content";
+  if (UrlPolicy.isAllowedExtensionPageSender(sender, expectedId)) return "extension";
+  return "";
+}
+
+function isRouteAllowedForKind(kind, method, path) {
+  if (!UrlPolicy.isAllowedBackendRequest(method, path)) return false;
+  if (kind === "content") {
+    return !(method === "POST" && path === "/cache/clear");
+  }
+  if (kind === "extension") {
+    if (method === "GET" && (path === "/health" || path === "/status" || path === "/config")) return true;
+    return method === "POST" && path === "/cache/clear";
+  }
+  return false;
+}
+
+async function handleApiMessage(message, kind) {
+  const method = message.method;
+  const path = message.path;
+  if (typeof method !== "string" || typeof path !== "string") return apiError("bad_request", "", 0);
+  if (!isRouteAllowedForKind(kind, method, path)) return apiError("bad_request", "", 0);
+  if (method === "GET") {
+    if (message.body !== undefined) return apiError("bad_request", "", 0);
+  } else {
+    const bodyRequired = path !== "/cache/clear";
+    if (bodyRequired && !isPlainObject(message.body)) return apiError("bad_request", "", 0);
+    if (!bodyRequired && message.body !== undefined && !isPlainObject(message.body)) return apiError("bad_request", "", 0);
+    if (message.body !== undefined) {
+      let serialized = "";
+      try {
+        serialized = JSON.stringify(message.body);
+      } catch (_err) {
+        return apiError("bad_request", "", 0);
+      }
+      if (UrlPolicy.utf8ByteLength(serialized) > UrlPolicy.MAX_BACKEND_BODY_BYTES) {
+        return apiError("request_too_large", "", 413);
+      }
+    }
+  }
+  return relayApi(message);
 }
 
 async function handleMessage(message, sender) {
-  if (!message || typeof message !== "object") return apiError("bad_request", "");
-  if (message.type === "api") return relayApi(message);
-  if (message.type === "cacheGet") return cacheGetMessage(message);
-  if (message.type === "cachePut") return cachePutMessage(message);
-  if (message.type === "cacheClear") return cacheClearMessage();
-  if (message.type === "fetchCaptionTrack") return fetchCaptionTrack(message);
-  if (message.type === "playerResponse") {
-    const tabId = sender && sender.tab && sender.tab.id;
-    if (typeof tabId !== "number") return apiError("bad_request", "");
-    return getPlayerInfo(tabId);
+  if (!isPlainObject(message) || typeof message.type !== "string") return apiError("bad_request", "");
+  const kind = senderKind(sender);
+  if (!kind) return apiError("bad_request", "");
+  if (kind === "content") {
+    if (message.type === "api") return handleApiMessage(message, kind);
+    if (message.type === "cacheGet") {
+      if (!isValidCacheGetMessage(message)) return apiError("bad_request", "");
+      return cacheGetMessage(message);
+    }
+    if (message.type === "cachePut") {
+      if (!isValidCachePutMessage(message)) return apiError("bad_request", "");
+      return cachePutMessage(message);
+    }
+    if (message.type === "fetchCaptionTrack") return fetchCaptionTrack(message);
+    if (message.type === "playerResponse") {
+      const tabId = sender && sender.tab && sender.tab.id;
+      if (!Number.isInteger(tabId)) return apiError("bad_request", "");
+      return getPlayerInfo(tabId);
+    }
+    return apiError("bad_request", "");
   }
+  if (message.type === "api") return handleApiMessage(message, kind);
+  if (message.type === "cacheClear") return cacheClearMessage();
   return apiError("bad_request", "");
 }
 

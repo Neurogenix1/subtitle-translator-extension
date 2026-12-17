@@ -109,6 +109,38 @@ class CacheStore:
         }
         return self._try_write(self.translation_path(video_id, target_lang), payload)
 
+    def _clear_json_dir(self, directory: Path) -> int:
+        """Delete *.json cache files in one cache directory, ignoring missing files."""
+        removed = 0
+        try:
+            paths = sorted(directory.glob("*.json"))
+        except OSError:
+            return 0
+        for path in paths:
+            try:
+                path.unlink()
+            except OSError:
+                continue
+            removed += 1
+        return removed
+
+    def clear_all_translations(self) -> int:
+        return self._clear_json_dir(self.translations_dir)
+
+    def clear_all_transcripts(self) -> int:
+        return self._clear_json_dir(self.generated_dir)
+
+    def clear_all_chunks(self) -> int:
+        return self._clear_json_dir(self.chunks_dir)
+
+    def clear_all(self) -> dict[str, int]:
+        """Clear every backend cache scope and report per-scope deleted file counts."""
+        return {
+            "translations": self.clear_all_translations(),
+            "transcripts": self.clear_all_transcripts(),
+            "chunks": self.clear_all_chunks(),
+        }
+
     def clear_translations(self, video_id: str, target_lang: str | None = None) -> int:
         """Delete cached translations for one video (optionally one target language)."""
         if target_lang:

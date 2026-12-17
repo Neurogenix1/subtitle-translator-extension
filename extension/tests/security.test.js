@@ -423,6 +423,7 @@ function loadBackground(fetchImpl, options = {}) {
     },
     chrome: {
       runtime: {
+        id: EXPECTED_EXTENSION_ID,
         getURL: (rel) => `chrome-extension://${EXPECTED_EXTENSION_ID}/${rel}`,
         onMessage: { addListener: (fn) => listeners.push(fn) },
       },
@@ -465,7 +466,14 @@ function loadBackground(fetchImpl, options = {}) {
   vm.runInContext(readExtensionFile("background.js"), context, { filename: "background.js" });
   assert.equal(listeners.length, 1);
 
-  function send(message, sender = {}) {
+  const contentSender = () => ({
+    id: EXPECTED_EXTENSION_ID,
+    tab: { id: 1, url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" },
+    url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    frameId: 0,
+  });
+
+  function send(message, sender = contentSender()) {
     return new Promise((resolve, reject) => {
       const keepOpen = listeners[0](message, sender, resolve);
       assert.equal(keepOpen, true);
@@ -484,7 +492,7 @@ function loadBackground(fetchImpl, options = {}) {
 test("url-policy.js is loaded by background and guards backend/caption requests", async () => {
   const backgroundSource = readExtensionFile("background.js");
   assert.match(backgroundSource, /importScripts\("url-policy\.js"/);
-  assert.match(backgroundSource, /UrlPolicy\.isAllowedBackendPath\(path\)/);
+  assert.match(backgroundSource, /UrlPolicy\.isAllowedBackendRequest\(/);
   assert.match(backgroundSource, /function isAllowedCaptionUrl\(raw\)\s*\{\s*return UrlPolicy\.isAllowedCaptionUrl\(raw\);/);
   assert.match(backgroundSource, /if \(!isAllowedCaptionUrl\(url\)\) return apiError\("bad_request"/);
 
