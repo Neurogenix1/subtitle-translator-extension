@@ -27,6 +27,10 @@ const REQUIRED_CODES = [
   "job_lost",
   "captions_unreadable",
   "youtube_layout_changed",
+  "pairing_required",
+  "pairing_invalid",
+  "rate_limited",
+  "request_too_large",
 ];
 
 test("shared catalogue covers every required error with fa/en message and action", () => {
@@ -95,6 +99,50 @@ test("catalogue actions encode the required recovery guidance", () => {
   assert.match(catalogue.entries.job_lost.action.en, /chunks are reused/i);
   assert.match(catalogue.entries.captions_unreadable.action.en, /Generate with AI instead/);
   assert.match(catalogue.entries.youtube_layout_changed.action.en, /youtube_layout_changed/);
+  for (const code of ["pairing_required", "pairing_invalid"]) {
+    const entry = catalogue.entries[code];
+    assert.equal(entry.retryable, false);
+    assert.match(entry.action.en, /Pairing token/i);
+    assert.match(entry.action.en, /Pair/);
+    assert.match(entry.action.en, /start\.bat/);
+    assert.match(entry.action.en, /start\.sh/);
+    assert.match(entry.action.fa, /جفت‌سازی/);
+  }
+  assert.match(catalogue.entries.pairing_invalid.action.en, /\.pairing-token/);
+  assert.match(catalogue.entries.rate_limited.action.en, /Retry/);
+  assert.match(catalogue.entries.request_too_large.action.en, /MAX_REQUEST_BYTES/);
+});
+
+test("fallback catalogue keeps Stage 2 pairing and limit errors usable offline", () => {
+  for (const code of ["pairing_required", "pairing_invalid", "rate_limited", "request_too_large"]) {
+    const expected = catalogue.entries[code];
+    const fallback = Errors.FALLBACK_CATALOGUE.entries[code];
+    assert.ok(fallback, `missing fallback entry: ${code}`);
+    assert.ok(Errors.FALLBACK_CATALOGUE.canonicalCodes.includes(code), `missing canonical fallback code: ${code}`);
+    assert.equal(fallback.message.en, expected.message.en);
+    assert.equal(fallback.message.fa, expected.message.fa);
+    assert.equal(fallback.action.en, expected.action.en);
+    assert.equal(fallback.action.fa, expected.action.fa);
+    assert.equal(Errors.normalizeCode(code), code);
+    const en = Errors.localizeError(code, { lang: "en" });
+    assert.equal(en.message, expected.message.en);
+    assert.equal(en.action, expected.action.en);
+  }
+
+  const required = Errors.parseApiErrorBody(
+    { detail: { code: "pairing_required", message: "The extension is not paired with the local backend." } },
+    401,
+    null,
+    catalogue
+  );
+  assert.equal(required.code, "pairing_required");
+  assert.equal(required.status, 401);
+  assert.match(required.message, /not paired/i);
+
+  const invalid = Errors.parseApiErrorBody({ detail: { code: "pairing_invalid", message: "" } }, 403, null, catalogue);
+  assert.equal(invalid.code, "pairing_invalid");
+  assert.equal(invalid.status, 403);
+  assert.match(invalid.message, /pairing token was rejected/i);
 });
 
 test("normalizeCode handles aliases and unknown codes", () => {
@@ -328,6 +376,44 @@ test("redaction removes secrets, credentials and URL query tokens", () => {
   assert.equal(value.proxy, "<redacted>");
   assert.equal(value.nested.safe, "ok");
   assert.ok(!value.nested.list[0].includes("token1234"));
+});
+
+test("redaction covers pairing tokens, headers and quoted secret assignments", () => {
+  const token = "pt-secret-value-1234567890";
+  const raw = [
+    `Authorization: Bearer ${token}`,
+    "Cookie: SID=cookieSecret123; HSID=anotherCookie456",
+    `https://backend.test/status?pairing_token=${token}&ok=1`,
+    `PAIRING_TOKEN=${token}`,
+    `pairingToken=${token}`,
+    `pairingToken: ${token}`,
+    `{"pairing_token": "${token}", "safe": "kept"}`,
+  ].join("\n");
+  const redacted = Errors.redactString(raw);
+  for (const secret of [token, "cookieSecret123", "anotherCookie456"]) {
+    assert.equal(redacted.includes(secret), false, `secret leaked: ${secret}`);
+  }
+  assert.match(redacted, /<redacted>/);
+  assert.match(redacted, /kept/);
+
+  const value = Errors.redactValue({
+    pairingToken: token,
+    pairing_token: token,
+    headers: { Authorization: `Bearer ${token}`, Cookie: "SID=abc" },
+    safe: "kept",
+  });
+  assert.equal(value.pairingToken, "<redacted>");
+  assert.equal(value.pairing_token, "<redacted>");
+  assert.equal(value.headers.Authorization, "<redacted>");
+  assert.equal(value.headers.Cookie, "<redacted>");
+  assert.equal(value.safe, "kept");
+
+  const diagnostics = Errors.buildDiagnostics({
+    health: { ok: true },
+    extra: { pairingToken: token, pairing_token: token },
+  });
+  const text = Errors.formatDiagnostics(diagnostics);
+  assert.equal(text.includes(token), false);
 });
 
 test("buildDiagnostics returns non-sensitive redacted report with versions and health", () => {

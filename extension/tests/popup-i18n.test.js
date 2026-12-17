@@ -63,7 +63,7 @@ test("translatePopup interpolates variables and falls back gracefully", () => {
 test("every static data-i18n key used by popup.html exists in both languages", () => {
   const htmlPath = path.join(__dirname, "..", "popup.html");
   const html = fs.readFileSync(htmlPath, "utf8");
-  const pattern = /data-i18n(?:-aria-label|-title)?="([^"]+)"/g;
+  const pattern = /data-i18n(?:-aria-label|-title|-placeholder)?="([^"]+)"/g;
   const keys = new Set();
   let match;
   while ((match = pattern.exec(html))) keys.add(match[1]);

@@ -447,6 +447,7 @@ test("IndexedDB cache stores, touches, selects latest, evicts LRU and clears ent
   await Cache.cachePut({ videoId: "v1", targetLang: "fa", model: "m2", cues, translations: { 1: "درود", 2: "دنیا" } });
   const latest = await Cache.cacheGet({ videoId: "v1", targetLang: "fa", model: null });
   assert.equal(latest.model, "m2");
+  await sleepMs(5);
   const first = await Cache.cacheGet({ videoId: "v1", targetLang: "fa", model: "m1" });
   assert.equal(first.model, "m1");
 

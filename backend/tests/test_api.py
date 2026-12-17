@@ -46,24 +46,30 @@ def api(settings, monkeypatch):
     FakeProvider.calls = []
     FakeProvider.responses = []
     monkeypatch.setattr(main, "ProviderClient", FakeProvider)
+    test_token = "test-pairing-token-1234567890"
+    settings.pairing_token_file.write_text(test_token + "\n", encoding="utf-8")
     app = main.create_app(settings)
-    with TestClient(app) as client:
+    with TestClient(app, headers={"Authorization": f"Bearer {test_token}"}) as client:
         yield client, app, settings
 
 
-def test_health_reports_ready_without_leaking_key(api):
+def test_health_is_minimal_and_status_reports_ready_without_leaking_key(api):
     client, _app, _settings = api
     resp = client.get("/health")
     assert resp.status_code == 200
-    data = resp.json()
-    assert data == {
+    assert resp.json() == {"ok": True}
+    assert "test-secret-key" not in resp.text
+
+    status = client.get("/status")
+    assert status.status_code == 200
+    assert status.json() == {
         "ok": True,
         "has_api_key": True,
         "translate_model": "fake-translate-model",
         "stt_model": "fake-stt-model",
         "ready": True,
     }
-    assert "test-secret-key" not in resp.text
+    assert "test-secret-key" not in status.text
 
 
 def test_translate_cues_empty_returns_immediately(api):
@@ -294,13 +300,13 @@ def test_generate_subtitles_requires_confirmation_for_long_videos(api, fake_job)
 
 
 def test_translate_cues_rate_limit_sets_retry_after_header_and_cors_expose(api):
-    client, _app, _settings = api
+    client, _app, settings = api
     # retry_after above the backend retry cap makes the 429 non-retryable so it surfaces immediately.
     FakeProvider.responses = [ProviderError(429, "quota_exceeded", "Quota or rate limit reached (HTTP 429).", retry_after=9)]
     resp = client.post(
         "/translate-cues",
         json={"video_id": "dQw4w9WgXcQ", "target_lang": "fa", "cues": CUE_BATCH},
-        headers={"Origin": "chrome-extension://test"},
+        headers={"Origin": settings.extension_origin},
     )
     assert resp.status_code == 429
     assert resp.json()["detail"]["code"] == "quota_exceeded"

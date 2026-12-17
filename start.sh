@@ -27,5 +27,9 @@ if port_in_use; then
 fi
 
 cd "$ROOT/backend"
+if ! uv run python -m app.pairing; then
+  echo "[ytst] Could not prepare the pairing token file." >&2
+  exit 1
+fi
 echo "[ytst] Starting backend on http://127.0.0.1:$PORT ..."
 exec uv run uvicorn app.main:app --host 127.0.0.1 --port 8000

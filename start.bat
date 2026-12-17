@@ -17,6 +17,13 @@ if not errorlevel 1 (
 )
 
 cd /d "%~dp0backend"
+uv run python -m app.pairing
+if errorlevel 1 (
+  echo [ytst] Could not prepare the pairing token file.
+  echo [ytst] Press any key to close this window.
+  pause >nul
+  exit /b 1
+)
 echo [ytst] Starting backend on http://127.0.0.1:8000 ...
 uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
 set "EXIT_CODE=%ERRORLEVEL%"

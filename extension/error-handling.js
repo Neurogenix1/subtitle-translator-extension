@@ -103,6 +103,10 @@
       "not_generated",
       "bad_request",
       "player_info_failed",
+      "pairing_required",
+      "pairing_invalid",
+      "rate_limited",
+      "request_too_large",
       "unknown_error",
     ],
     aliases: {
@@ -144,6 +148,62 @@
         action: {
           en: "Reload this tab to reconnect the extension to YouTube.",
           fa: "این زبانه را دوباره بارگذاری کنید تا افزونه دوباره به یوتیوب متصل شود.",
+        },
+      },
+      pairing_required: {
+        severity: "error",
+        retryable: false,
+        autoHideMs: 0,
+        actionKind: "retry",
+        message: {
+          en: "The extension is not paired with the local backend.",
+          fa: "افزونه با بک‌اند محلی جفت نشده است.",
+        },
+        action: {
+          en: "Start the backend with start.bat (Windows) or ./start.sh (macOS/Linux). Copy the Pairing token printed in that window, paste it into the Pairing token field in this popup, press Pair, then press Retry.",
+          fa: "بک‌اند را با start.bat (ویندوز) یا ./start.sh (مک/لینوکس) اجرا کنید. توکن جفت‌سازی چاپ‌شده در همان پنجره را کپی کنید، در فیلد Pairing token این پنجره افزونه جای‌گذاری کرده و دکمه Pair را بزنید، سپس «تلاش دوباره» را بزنید.",
+        },
+      },
+      pairing_invalid: {
+        severity: "error",
+        retryable: false,
+        autoHideMs: 0,
+        actionKind: "retry",
+        message: {
+          en: "The pairing token was rejected by the local backend.",
+          fa: "توکن جفت‌سازی توسط بک‌اند محلی رد شد.",
+        },
+        action: {
+          en: "Run start.bat (Windows) or ./start.sh (macOS/Linux) again, copy the Pairing token it prints (or read backend/.pairing-token), paste it into the Pairing token field in this popup, press Pair, then press Retry.",
+          fa: "دوباره start.bat (ویندوز) یا ./start.sh (مک/لینوکس) را اجرا کنید، توکن جفت‌سازی چاپ‌شده را کپی کنید (یا فایل backend/.pairing-token را بخوانید)، آن را در فیلد Pairing token این پنجره افزونه جای‌گذاری کرده و دکمه Pair را بزنید، سپس «تلاش دوباره» را بزنید.",
+        },
+      },
+      rate_limited: {
+        severity: "error",
+        retryable: true,
+        autoHideMs: 0,
+        actionKind: "retry",
+        message: {
+          en: "Too many requests were sent to the local backend.",
+          fa: "درخواست‌های بیش‌ازحدی به بک‌اند محلی ارسال شد.",
+        },
+        action: {
+          en: "Wait a moment for the rate limit window to reset, then press Retry.",
+          fa: "کمی صبر کنید تا بازه محدودیت نرخ بازنشانی شود، سپس «تلاش دوباره» را بزنید.",
+        },
+      },
+      request_too_large: {
+        severity: "error",
+        retryable: false,
+        autoHideMs: 0,
+        actionKind: "none",
+        message: {
+          en: "The request is too large for the local backend.",
+          fa: "درخواست برای بک‌اند محلی بیش‌ازحد بزرگ است.",
+        },
+        action: {
+          en: "Try again with fewer cues or a shorter video request. You can raise MAX_REQUEST_BYTES in backend/.env if needed.",
+          fa: "با تعداد خطوط کمتر یا درخواست ویدیوی کوتاه‌تر دوباره تلاش کنید. در صورت نیاز می‌توانید MAX_REQUEST_BYTES را در backend/.env افزایش دهید.",
         },
       },
       unknown_error: {
@@ -575,23 +635,24 @@
     text = text.replace(/\b([a-z][a-z0-9+.-]*:\/\/)([^/\s:@]+)(?::([^/\s@]*))?@/gi, "$1<redacted>@");
     // Sensitive URL query parameters (YouTube timedtext PO tokens, signatures, API tokens, cookies...).
     text = text.replace(
-      /([?&](?:pot|potc|signature|sig|lsig|n|expire|expires|token|access_token|refresh_token|id_token|key|api_key|apikey|auth|authorization|password|passwd|pwd|cookie|cookies|session|sessionid|sid|secret|proxy)=)([^&#\s]+)/gi,
+      /([?&](?:pot|potc|signature|sig|lsig|n|expire|expires|token|access_token|refresh_token|id_token|pairing_token|pairing[_-]?token|key|api_key|apikey|auth|authorization|password|passwd|pwd|cookie|cookies|session|sessionid|sid|secret|proxy)=)([^&#\s]+)/gi,
       "$1<redacted>"
     );
-    // Authorization headers.
+    // Authorization / cookie headers.
+    text = text.replace(/\b(Authorization|Proxy-Authorization|Cookie|Set-Cookie)\s*:\s*[^\r\n]+/gi, "$1: <redacted>");
     text = text.replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{4,}/gi, "$1 <redacted>");
     // Common API key/token shapes.
     text = text.replace(/\b(?:sk|pk|rk|gsk|ghp|gho|ghu|github_pat|xox[baprs]|AIza)[-_A-Za-z0-9]{8,}\b/g, "<redacted>");
-    // KEY=value / KEY: value assignments for secret-looking names.
+    // KEY=value / KEY: value assignments for secret-looking names (plain or quoted JSON keys).
     text = text.replace(
-      /\b((?:GAPGPT|OPENAI|ANTHROPIC|GOOGLE|YOUTUBE|GEMINI)_?(?:API_KEY|TOKEN|SECRET|COOKIE_FILE)|API_KEY|ACCESS_TOKEN|REFRESH_TOKEN|AUTH_TOKEN|PASSWORD|PASSWD|SECRET|AUTHORIZATION|YTDLP_PROXY|HTTPS_PROXY|HTTP_PROXY|YTDLP_COOKIE_FILE|YTDLP_COOKIES_FROM_BROWSER)\s*([=:])\s*([^\s,;]+)/gi,
-      "$1$2<redacted>"
+      /(["']?)\b((?:GAPGPT|OPENAI|ANTHROPIC|GOOGLE|YOUTUBE|GEMINI)_?(?:API_KEY|TOKEN|SECRET|COOKIE_FILE)|API_KEY|ACCESS_TOKEN|REFRESH_TOKEN|AUTH_TOKEN|PAIRING_?TOKEN(?:_FILE)?|PASSWORD|PASSWD|SECRET|AUTHORIZATION|COOKIE|SET_COOKIE|YTDLP_PROXY|HTTPS_PROXY|HTTP_PROXY|YTDLP_COOKIE_FILE|YTDLP_COOKIES_FROM_BROWSER)\b\1\s*([=:])\s*("[^"]*"|'[^']*'|[^\s,;}]+)/gi,
+      (_match, quote, key, sep) => `${quote}${key}${quote}${sep}<redacted>`
     );
     return text;
   }
 
   const SENSITIVE_KEY_RE =
-    /^(?:api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|token|secret|client[_-]?secret|password|passwd|pwd|cookie|cookies|authorization|proxy|ytdlp[_-]?proxy|https?[_-]?proxy|credentials?|session|sessionid)$/i;
+    /^(?:api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|pairing[_-]?token|pairingToken|token|secret|client[_-]?secret|password|passwd|pwd|cookie|cookies|authorization|proxy|ytdlp[_-]?proxy|https?[_-]?proxy|credentials?|session|sessionid)$/i;
 
   function redactValue(value, seen) {
     if (typeof value === "string") return redactString(value);

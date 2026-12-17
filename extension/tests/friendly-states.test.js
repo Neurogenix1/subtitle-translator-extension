@@ -31,6 +31,21 @@ const SETUP_KEYS = [
   "setupScriptsHint",
   "setupRetry",
 ];
+const PAIRING_KEYS = [
+  "setupPairingTitle",
+  "pairingTitle",
+  "pairingHint",
+  "pairingPlaceholder",
+  "pairingAria",
+  "pairButton",
+  "pairingSaving",
+  "pairingEmpty",
+  "pairingSaved",
+  "pairingInvalidInput",
+  "pairingSaveFailed",
+  "pairingPaired",
+  "pairingUnpaired",
+];
 
 test("classifyHealth distinguishes ready, missing API key, and missing models", () => {
   assert.deepEqual(
@@ -150,6 +165,61 @@ test("popup has a hidden Setup needed card with exact steps and localized keys",
   assert.equal(translatePopup("fa", "setupRetry"), POPUP_STRINGS.fa.setupRetry);
 });
 
+test("popup has a pairing card and shows pairing errors with recovery steps", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "popup.html"), "utf8");
+  for (const id of [
+    "pairCard",
+    "pairingState",
+    "pairingToken",
+    "pairToken",
+    "pairingFeedback",
+    "setupPairing",
+    "setupPairingMessage",
+    "setupPairingAction",
+  ]) {
+    assert.ok(html.includes(`id="${id}"`), `popup.html missing #${id}`);
+  }
+  assert.match(html, /<input[^>]*type="password"[^>]*id="pairingToken"/s);
+  assert.match(html, /id="pairingToken"[^>]*autocomplete="off"/s);
+  assert.match(html, /id="pairToken"[^>]*>\s*Pair\s*</s);
+
+  const script = fs.readFileSync(path.join(__dirname, "..", "popup.js"), "utf8");
+  assert.ok(script.includes('const PAIRING_TOKEN_KEY = "pairingToken"'));
+  assert.match(script, /chrome\.storage\.local\.set\(\{ \[PAIRING_TOKEN_KEY\]: token \}\)/);
+  assert.match(script, /path: "\/status"/);
+  assert.equal(script.includes('path: "/health"'), false, "popup must use authenticated /status");
+  assert.ok(script.includes("setupPairing"));
+  assert.ok(script.includes("savePairingToken"));
+  assert.ok(script.includes('info.code === "pairing_required" || info.code === "pairing_invalid"'));
+  assert.match(script, /checkHealth\(\)/, "saving a pairing token should re-check backend health");
+
+  const content = fs.readFileSync(path.join(__dirname, "..", "content.js"), "utf8");
+  assert.match(content, /api\("GET", "\/status", undefined, 3000\)/);
+  assert.equal(content.includes('api("GET", "/health"'), false, "content must use authenticated /status");
+
+  for (const key of PAIRING_KEYS) {
+    assert.ok(typeof POPUP_STRINGS.en[key] === "string" && POPUP_STRINGS.en[key].trim().length > 0, `missing en: ${key}`);
+    assert.ok(typeof POPUP_STRINGS.fa[key] === "string" && POPUP_STRINGS.fa[key].trim().length > 0, `missing fa: ${key}`);
+  }
+  assert.equal(POPUP_STRINGS.en.pairButton, "Pair");
+  for (const lang of ["en", "fa"]) {
+    assert.ok(POPUP_STRINGS[lang].pairingHint.includes("start.bat"));
+    assert.ok(POPUP_STRINGS[lang].pairingHint.includes("start.sh"));
+    assert.ok(POPUP_STRINGS[lang].setupPairingTitle.length > 0);
+  }
+  assert.ok(POPUP_STRINGS.en.pairingHint.includes("Pairing token"));
+  assert.match(POPUP_STRINGS.en.pairingInvalidInput, /single line|no spaces/i);
+  for (const code of ["pairing_required", "pairing_invalid"]) {
+    const action = catalogue.entries[code].action.en;
+    assert.match(action, /Pairing token/);
+    assert.match(action, /Pair/);
+    assert.match(action, /start\.bat/);
+    assert.match(action, /start\.sh/);
+  }
+  assert.equal(Errors.localizeError("pairing_required", { catalogue, lang: "en" }).actionKind, "retry");
+  assert.equal(Errors.localizeError("pairing_required", { catalogue, lang: "en" }).retryable, false);
+});
+
 test("root start/stop scripts exist and use the exact backend command", () => {
   const root = path.join(__dirname, "..", "..");
   const read = (name) => fs.readFileSync(path.join(root, name), "utf8");
@@ -178,6 +248,24 @@ test("root start/stop scripts exist and use the exact backend command", () => {
   assert.match(stopSh, /^#!\/usr\/bin\/env sh/m);
   assert.ok(startBat.includes("\r\n"), "start.bat should use CRLF line endings");
   assert.ok(stopBat.includes("\r\n"), "stop.bat should use CRLF line endings");
+
+  // Security Stage 2: both scripts print the pairing token before starting uvicorn.
+  for (const [name, text] of [
+    ["start.bat", startBat],
+    ["start.sh", startSh],
+  ]) {
+    assert.ok(text.includes("uv run python -m app.pairing"), `${name} should run the pairing CLI`);
+    assert.ok(
+      text.indexOf("uv run python -m app.pairing") <
+        text.indexOf("uv run uvicorn app.main:app --host 127.0.0.1 --port 8000"),
+      `${name} should print the pairing token before starting the backend`
+    );
+  }
+  assert.equal(startSh.includes("\r\n"), false, "start.sh should use LF line endings");
+
+  const gitignore = read(".gitignore");
+  assert.ok(gitignore.includes(".pairing-token"));
+  assert.ok(gitignore.includes("backend/.pairing-token"));
 
   const readme = fs.readFileSync(path.join(root, "README.md"), "utf8");
   for (const name of ["start.bat", "start.sh", "stop.bat", "stop.sh"]) {

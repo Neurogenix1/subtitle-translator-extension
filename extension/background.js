@@ -4,6 +4,7 @@
 importScripts("url-policy.js", "error-handling.js", "performance.js", "translation-cache.js");
 
 const BACKEND = "http://127.0.0.1:8000";
+const PAIRING_TOKEN_KEY = "pairingToken";
 const Errors = globalThis.YTSTErrors;
 const Performance = globalThis.YTSTPerformance;
 const TranslationCache = globalThis.YTSTTranslationCache;
@@ -53,8 +54,30 @@ async function apiError(code, message, status = 0, extra = {}) {
 
 function timeoutFor(path, options) {
   if (Number.isFinite(options?.timeoutMs)) return Math.max(500, Math.min(360000, options.timeoutMs));
-  if (path === "/health" || path === "/config") return 4000;
+  if (path === "/health" || path === "/status" || path === "/config") return 4000;
   return 30000;
+}
+
+function isPublicBackendRequest(method, path) {
+  return method === "GET" && path === "/health";
+}
+
+async function readPairingToken() {
+  try {
+    if (typeof chrome === "undefined" || !chrome.storage || !chrome.storage.local) return "";
+    const stored = await chrome.storage.local.get(PAIRING_TOKEN_KEY);
+    const value = stored && typeof stored[PAIRING_TOKEN_KEY] === "string" ? stored[PAIRING_TOKEN_KEY] : "";
+    return value;
+  } catch (_err) {
+    return "";
+  }
+}
+
+function pairingTokenProblem(token) {
+  if (typeof token !== "string" || !token) return "pairing_required";
+  // Header injection / malformed-paste guard: tokens are single-line printable ASCII.
+  if (/[\s\x00-\x1f\x7f]/.test(token)) return "pairing_invalid";
+  return "";
 }
 
 async function apiRequest(message) {
@@ -66,11 +89,21 @@ async function apiRequest(message) {
   if (!["GET", "POST"].includes(method)) {
     return apiError("bad_request", "", 0);
   }
+  const publicRequest = isPublicBackendRequest(method, path);
+  let pairingToken = "";
+  if (!publicRequest) {
+    pairingToken = await readPairingToken();
+    const problem = pairingTokenProblem(pairingToken);
+    if (problem) return apiError(problem, "", problem === "pairing_required" ? 401 : 403);
+  }
   const options = message.options || {};
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutFor(path, options));
   try {
     const init = { method, signal: controller.signal, headers: {} };
+    if (!publicRequest) {
+      init.headers["Authorization"] = `Bearer ${pairingToken}`;
+    }
     if (message.body !== undefined) {
       init.headers["Content-Type"] = "application/json";
       init.body = JSON.stringify(message.body);

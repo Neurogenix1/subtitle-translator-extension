@@ -587,6 +587,62 @@
         "fa": "این زبانه را دوباره بارگذاری کنید و «تلاش دوباره» را بزنید."
       }
     },
+    "pairing_required": {
+      "severity": "error",
+      "retryable": false,
+      "autoHideMs": 0,
+      "actionKind": "retry",
+      "message": {
+        "en": "The extension is not paired with the local backend.",
+        "fa": "افزونه با بک‌اند محلی جفت نشده است."
+      },
+      "action": {
+        "en": "Start the backend with start.bat (Windows) or ./start.sh (macOS/Linux). Copy the Pairing token printed in that window, paste it into the Pairing token field in this popup, press Pair, then press Retry.",
+        "fa": "بک‌اند را با start.bat (ویندوز) یا ./start.sh (مک/لینوکس) اجرا کنید. توکن جفت‌سازی چاپ‌شده در همان پنجره را کپی کنید، در فیلد Pairing token این پنجره افزونه جای‌گذاری کرده و دکمه Pair را بزنید، سپس «تلاش دوباره» را بزنید."
+      }
+    },
+    "pairing_invalid": {
+      "severity": "error",
+      "retryable": false,
+      "autoHideMs": 0,
+      "actionKind": "retry",
+      "message": {
+        "en": "The pairing token was rejected by the local backend.",
+        "fa": "توکن جفت‌سازی توسط بک‌اند محلی رد شد."
+      },
+      "action": {
+        "en": "Run start.bat (Windows) or ./start.sh (macOS/Linux) again, copy the Pairing token it prints (or read backend/.pairing-token), paste it into the Pairing token field in this popup, press Pair, then press Retry.",
+        "fa": "دوباره start.bat (ویندوز) یا ./start.sh (مک/لینوکس) را اجرا کنید، توکن جفت‌سازی چاپ‌شده را کپی کنید (یا فایل backend/.pairing-token را بخوانید)، آن را در فیلد Pairing token این پنجره افزونه جای‌گذاری کرده و دکمه Pair را بزنید، سپس «تلاش دوباره» را بزنید."
+      }
+    },
+    "rate_limited": {
+      "severity": "error",
+      "retryable": true,
+      "autoHideMs": 0,
+      "actionKind": "retry",
+      "message": {
+        "en": "Too many requests were sent to the local backend.",
+        "fa": "درخواست‌های بیش‌ازحدی به بک‌اند محلی ارسال شد."
+      },
+      "action": {
+        "en": "Wait a moment for the rate limit window to reset, then press Retry.",
+        "fa": "کمی صبر کنید تا بازه محدودیت نرخ بازنشانی شود، سپس «تلاش دوباره» را بزنید."
+      }
+    },
+    "request_too_large": {
+      "severity": "error",
+      "retryable": false,
+      "autoHideMs": 0,
+      "actionKind": "none",
+      "message": {
+        "en": "The request is too large for the local backend.",
+        "fa": "درخواست برای بک‌اند محلی بیش‌ازحد بزرگ است."
+      },
+      "action": {
+        "en": "Try again with fewer cues or a shorter video request. You can raise MAX_REQUEST_BYTES in backend/.env if needed.",
+        "fa": "با تعداد خطوط کمتر یا درخواست ویدیوی کوتاه‌تر دوباره تلاش کنید. در صورت نیاز می‌توانید MAX_REQUEST_BYTES را در backend/.env افزایش دهید."
+      }
+    },
     "unknown_error": {
       "severity": "error",
       "retryable": true,

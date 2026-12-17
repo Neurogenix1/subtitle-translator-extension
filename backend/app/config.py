@@ -15,6 +15,18 @@ from dotenv import dotenv_values
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 ENV_PATH = BACKEND_DIR / ".env"
 DEFAULT_BASE_URL = "https://api.gapgpt.ir/v1"
+DEFAULT_EXTENSION_ORIGIN = "chrome-extension://ckldmdnnfjdpaedipbnddjkgecjlihdn"
+YOUTUBE_ORIGIN = "https://www.youtube.com"
+DEFAULT_PAIRING_TOKEN_FILE = BACKEND_DIR / ".pairing-token"
+_EXTENSION_ORIGIN_RE = re.compile(r"^chrome-extension://[a-p]{32}$")
+
+
+def normalize_extension_origin(value: object) -> str:
+    """Accept only a concrete chrome-extension:// origin; never a wildcard."""
+    origin = str(value or "").strip().lower()
+    if _EXTENSION_ORIGIN_RE.fullmatch(origin):
+        return origin
+    return DEFAULT_EXTENSION_ORIGIN
 
 
 def detect_system_proxy() -> str | None:
@@ -118,6 +130,11 @@ class Settings:
     ytdlp_cookie_file: str | None = None
     ytdlp_cookies_from_browser: str | None = None
     glossary: dict[str, str] = field(default_factory=dict)
+    pairing_token_file: Path = DEFAULT_PAIRING_TOKEN_FILE
+    extension_origin: str = DEFAULT_EXTENSION_ORIGIN
+    max_request_bytes: int = 16 * 1024 * 1024
+    rate_limit_requests: int = 120
+    rate_limit_window_seconds: int = 60
 
     @property
     def has_key(self) -> bool:
@@ -138,6 +155,9 @@ def load_settings(env_path: Path = ENV_PATH) -> Settings:
     cookie_file = env.get("YTDLP_COOKIE_FILE") or None
     if cookie_file and not Path(cookie_file).is_absolute():
         cookie_file = str(BACKEND_DIR / cookie_file)
+    token_file = Path(env.get("PAIRING_TOKEN_FILE") or ".pairing-token")
+    if not token_file.is_absolute():
+        token_file = BACKEND_DIR / token_file
     return Settings(
         api_key=env.get("GAPGPT_API_KEY", ""),
         base_url=(env.get("GAPGPT_BASE_URL") or DEFAULT_BASE_URL).rstrip("/"),
@@ -151,6 +171,11 @@ def load_settings(env_path: Path = ENV_PATH) -> Settings:
         ytdlp_cookie_file=cookie_file,
         ytdlp_cookies_from_browser=env.get("YTDLP_COOKIES_FROM_BROWSER") or None,
         glossary=_parse_glossary(env.get("GLOSSARY", "")),
+        pairing_token_file=token_file,
+        extension_origin=normalize_extension_origin(env.get("EXTENSION_ORIGIN")),
+        max_request_bytes=_positive_int(env.get("MAX_REQUEST_BYTES", ""), 16 * 1024 * 1024, 64, 64 * 1024 * 1024),
+        rate_limit_requests=_positive_int(env.get("RATE_LIMIT_REQUESTS", ""), 120, 1, 100_000),
+        rate_limit_window_seconds=_positive_int(env.get("RATE_LIMIT_WINDOW_SECONDS", ""), 60, 1, 3600),
     )
 
 

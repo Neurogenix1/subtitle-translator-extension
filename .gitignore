@@ -3,6 +3,9 @@
 .env.*
 !.env.example
 cookies.txt
+# Backend pairing token generated on first run
+.pairing-token
+backend/.pairing-token
 
 # Python / uv
 .venv/

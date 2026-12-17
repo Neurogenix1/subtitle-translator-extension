@@ -14,4 +14,8 @@ def settings(tmp_path):
         batch_size=40,
         stt_chunk_seconds=600,
         ytdlp_proxy=None,
+        pairing_token_file=tmp_path / ".pairing-token",
+        max_request_bytes=16 * 1024 * 1024,
+        rate_limit_requests=10000,
+        rate_limit_window_seconds=60,
     )

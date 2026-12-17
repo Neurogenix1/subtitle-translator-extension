@@ -236,6 +236,8 @@ def test_clear_translations_removes_only_the_requested_video_or_language(setting
 
 
 def test_clear_cache_endpoint_removes_one_video(settings):
+    test_token = "stage3-pairing-token-1234567890"
+    settings.pairing_token_file.write_text(test_token + "\n", encoding="utf-8")
     app = main.create_app(settings)
     store = app.state.store
     entry = {"1": {"source": "a", "text": "الف", "start": 0.0, "end": 1.0}}
@@ -243,7 +245,7 @@ def test_clear_cache_endpoint_removes_one_video(settings):
     store.save_translations("videoAAAAAA", "ar", entry)
     store.save_translations("videoBBBBBB", "fa", entry)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"Authorization": f"Bearer {test_token}"}) as client:
         resp = client.delete("/cache/translations/videoAAAAAA")
         assert resp.status_code == 200
         assert resp.json() == {"video_id": "videoAAAAAA", "target_lang": None, "removed": 2}

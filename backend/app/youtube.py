@@ -21,6 +21,7 @@ from .config import Settings
 from .errors import message as catalog_message
 from .provider import ProviderClient
 from .retry import provider_error_retryable, retry_async
+from .security import redact_text
 
 logger = logging.getLogger("ytst.youtube")
 
@@ -51,6 +52,7 @@ def _safe_error(exc: object, settings: Settings, limit: int = 260) -> str:
     text = _ANSI.sub("", str(exc))
     if settings.ytdlp_proxy:
         text = text.replace(settings.ytdlp_proxy, "<proxy>")
+    text = redact_text(text)
     text = re.sub(r"(https?://)[^/@\s]+@", r"\1***@", text)
     text = " ".join(text.split())
     if text.startswith("ERROR: "):

@@ -2401,7 +2401,7 @@
 
   async function resolveTranslateModel(gen) {
     if (state.translateModel) return state.translateModel;
-    const res = await api("GET", "/health", undefined, 3000);
+    const res = await api("GET", "/status", undefined, 3000);
     if (isStale(gen) || state.contextInvalidated) return state.translateModel || null;
     const model =
       res && res.ok && res.data && typeof res.data.translate_model === "string"

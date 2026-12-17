@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 import logging
 import re
 import uuid
@@ -15,10 +16,19 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .cache import CacheStore
-from .config import Settings, get_settings
+from .config import Settings, YOUTUBE_ORIGIN, get_settings
 from .errors import message as catalog_message, normalize_code
 from .fallback import run_generation_job
 from .provider import ProviderClient, ProviderError
+from .security import (
+    PairingAuthMiddleware,
+    PairingTokenStore,
+    RequestSizeLimitMiddleware,
+    SlidingWindowRateLimiter,
+    collect_secrets,
+    install_log_redaction,
+    redact_text,
+)
 from .translate import TranslationError, translate_cues
 from .youtube import CaptionsError, FallbackError, fetch_captions
 
@@ -95,9 +105,10 @@ class GenerateSubtitlesRequest(BaseModel):
 
 
 def _http_error(status_code: int, code: str, message: str, headers: dict[str, str] | None = None) -> HTTPException:
+    safe_message = redact_text(message)
     if headers is None:
-        return HTTPException(status_code=status_code, detail={"code": code, "message": message})
-    return HTTPException(status_code=status_code, detail={"code": code, "message": message}, headers=headers)
+        return HTTPException(status_code=status_code, detail={"code": code, "message": safe_message})
+    return HTTPException(status_code=status_code, detail={"code": code, "message": safe_message}, headers=headers)
 
 
 APP_VERSION = "0.3.0"
@@ -111,8 +122,27 @@ def _job_view(job: dict) -> dict:
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     store = CacheStore(settings.cache_dir)
+    collect_secrets(settings)
+    install_log_redaction()
+    token_store = PairingTokenStore(settings.pairing_token_file)
+    rate_limiter = SlidingWindowRateLimiter(
+        settings.rate_limit_requests,
+        settings.rate_limit_window_seconds,
+    )
 
-    app = FastAPI(title="YouTube Subtitle Translator", version=APP_VERSION)
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        token_store.get()
+        yield
+
+    app = FastAPI(
+        title="YouTube Subtitle Translator",
+        version=APP_VERSION,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+        lifespan=lifespan,
+    )
 
     @app.exception_handler(RequestValidationError)
     async def _validation_handler(_request: Request, _exc: RequestValidationError) -> JSONResponse:
@@ -121,11 +151,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             content={"detail": {"code": "invalid_request", "message": catalog_message("invalid_request", "en")}},
         )
 
+    # Starlette wraps middleware in reverse add order: CORS is outermost so its
+    # headers are present on auth/rate-limit/size error responses and preflights
+    # are answered before authentication.
+    app.add_middleware(RequestSizeLimitMiddleware, max_bytes=settings.max_request_bytes)
+    app.add_middleware(PairingAuthMiddleware, token_store=token_store, limiter=rate_limiter)
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_origins=[settings.extension_origin, YOUTUBE_ORIGIN],
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type"],
         expose_headers=["Retry-After"],
     )
     app.state.settings = settings
@@ -133,9 +169,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.jobs = {}
     app.state.active_jobs = {}
     app.state.tasks = set()
+    app.state.token_store = token_store
+    app.state.rate_limiter = rate_limiter
 
     @app.get("/health")
     async def health() -> dict:
+        # Public liveness probe: must not reveal configuration, models or keys.
+        return {"ok": True}
+
+    @app.get("/status")
+    async def status() -> dict:
+        # Detailed readiness for the paired extension only (auth runs in middleware).
         return {
             "ok": True,
             "has_api_key": settings.has_key,

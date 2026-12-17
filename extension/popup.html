@@ -64,7 +64,44 @@ cp .env.example .env          # macOS / Linux</pre>
             Or use start.bat (Windows) / ./start.sh (macOS/Linux); stop.bat / ./stop.sh frees port 8000.
           </div>
         </div>
+        <div class="setup-offline setup-pairing" id="setupPairing" hidden>
+          <p class="setup-lead" id="setupPairingMessage"></p>
+          <div class="hint setup-gap" id="setupPairingAction"></div>
+        </div>
         <button type="button" class="setup-btn" id="setupAction">Check again</button>
+      </section>
+
+      <section class="card pair-card" id="pairCard">
+        <div class="pair-head">
+          <h2 class="section-title" data-i18n="pairingTitle">Backend pairing</h2>
+          <span class="pair-state" id="pairingState" data-i18n="pairingUnpaired">Not paired</span>
+        </div>
+        <div class="hint" data-i18n="pairingHint">
+          Paste the Pairing token printed by start.bat or start.sh. It is stored only in this browser profile.
+        </div>
+        <div class="pair-row">
+          <input
+            type="password"
+            id="pairingToken"
+            autocomplete="off"
+            spellcheck="false"
+            data-i18n-placeholder="pairingPlaceholder"
+            placeholder="Paste pairing token"
+            data-i18n-aria-label="pairingAria"
+            aria-label="Pairing token"
+          />
+          <button
+            type="button"
+            class="pair-btn"
+            id="pairToken"
+            data-i18n="pairButton"
+            data-i18n-aria-label="pairingAria"
+            aria-label="Pairing token"
+          >
+            Pair
+          </button>
+        </div>
+        <div class="hint pair-feedback" id="pairingFeedback" hidden aria-live="polite"></div>
       </section>
 
       <section class="card">

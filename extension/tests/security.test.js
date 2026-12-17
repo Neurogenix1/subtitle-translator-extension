@@ -525,6 +525,105 @@ test("url-policy.js is loaded by background and guards backend/caption requests"
   assert.equal(captionCall.init.credentials, "include");
 });
 
+// --------------------------------------------------------- pairing token relay
+
+test("background adds Authorization only to protected backend requests", async () => {
+  const token = "pairing-token-background-test-123456";
+  const bg = loadBackground(null, { localStorage: { pairingToken: token } });
+
+  const health = await bg.send({ type: "api", method: "GET", path: "/health" });
+  assert.equal(health.ok, true);
+  const healthCall = bg.networkCalls().at(-1);
+  assert.equal(healthCall.url, "http://127.0.0.1:8000/health");
+  assert.equal(healthCall.init.headers.Authorization, undefined);
+
+  const status = await bg.send({ type: "api", method: "GET", path: "/status" });
+  assert.equal(status.ok, true);
+  const statusCall = bg.networkCalls().at(-1);
+  assert.equal(statusCall.url, "http://127.0.0.1:8000/status");
+  assert.equal(statusCall.init.headers.Authorization, `Bearer ${token}`);
+  assert.equal(statusCall.init.headers["Content-Type"], undefined);
+
+  const post = await bg.send({
+    type: "api",
+    method: "POST",
+    path: "/translate-cues",
+    body: { video_id: "dQw4w9WgXcQ", target_lang: "fa", cues: [] },
+  });
+  assert.equal(post.ok, true);
+  const postCall = bg.networkCalls().at(-1);
+  assert.equal(postCall.url, "http://127.0.0.1:8000/translate-cues");
+  assert.equal(postCall.init.headers.Authorization, `Bearer ${token}`);
+  assert.equal(postCall.init.headers["Content-Type"], "application/json");
+
+  const captionUrl = "https://www.youtube.com/api/timedtext?v=abc&lang=en";
+  const caption = await bg.send({ type: "fetchCaptionTrack", url: captionUrl });
+  assert.equal(caption.ok, true);
+  const captionCall = bg.networkCalls().at(-1);
+  assert.equal(captionCall.url, captionUrl);
+  assert.equal(captionCall.init.headers, undefined);
+  for (const call of bg.networkCalls()) {
+    if (call.url !== "http://127.0.0.1:8000/status" && call.url !== "http://127.0.0.1:8000/translate-cues") {
+      assert.equal(call.init && call.init.headers && call.init.headers.Authorization, undefined, call.url);
+    }
+  }
+  assert.equal(bg.networkCalls().some((call) => call.url.includes(token)), false);
+});
+
+test("background reports pairing_required locally when no token is stored", async () => {
+  const bg = loadBackground();
+  const res = await bg.send({ type: "api", method: "GET", path: "/status" });
+  assert.equal(res.ok, false);
+  assert.equal(res.code, "pairing_required");
+  assert.equal(res.status, 401);
+  assert.match(res.message, /not paired/i);
+  assert.equal(bg.networkCalls().length, 0);
+});
+
+test("background rejects malformed tokens locally without calling fetch", async () => {
+  for (const badToken of [
+    "line1\r\nline2",
+    "line1\nline2",
+    "with space",
+    "tab\there",
+    "null\u0000byte",
+    "   ",
+  ]) {
+    const bg = loadBackground(null, { localStorage: { pairingToken: badToken } });
+    const res = await bg.send({ type: "api", method: "GET", path: "/status" });
+    assert.equal(res.ok, false, JSON.stringify(badToken));
+    assert.equal(res.code, "pairing_invalid", JSON.stringify(badToken));
+    assert.equal(res.status, 403, JSON.stringify(badToken));
+    assert.equal(bg.networkCalls().length, 0, JSON.stringify(badToken));
+  }
+});
+
+test("background passes backend pairing errors through the shared catalogue", async () => {
+  const token = "wrong-but-valid-shaped-token";
+  const bg = loadBackground(
+    (href) => {
+      if (href.startsWith("chrome-extension://")) {
+        return createMockResponse(catalogue);
+      }
+      return createMockResponse(
+        {
+          detail: {
+            code: "pairing_invalid",
+            message: "The pairing token was rejected by the local backend.",
+          },
+        },
+        { ok: false, status: 403 }
+      );
+    },
+    { localStorage: { pairingToken: token } }
+  );
+  const res = await bg.send({ type: "api", method: "GET", path: "/config" });
+  assert.equal(res.ok, false);
+  assert.equal(res.code, "pairing_invalid");
+  assert.equal(res.status, 403);
+  assert.equal(res.message, "The pairing token was rejected by the local backend.");
+});
+
 // ---------------------------------------------------- network target scanner
 
 test("extension source passes the network allowlist scanner", () => {

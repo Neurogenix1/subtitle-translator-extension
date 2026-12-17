@@ -217,6 +217,7 @@ select {
 select:focus-visible,
 input[type="range"]:focus-visible,
 input[type="color"]:focus-visible,
+input[type="password"]:focus-visible,
 button:focus-visible,
 .switch input:focus-visible + .slider,
 .segmented input:focus-visible + span {
@@ -357,6 +358,86 @@ input[type="color"] {
 }
 
 .cache-feedback[data-state="error"] {
+  color: var(--bad);
+}
+
+/* Backend pairing card */
+.pair-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.pair-head .section-title {
+  margin: 0;
+}
+
+.pair-state {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(242, 184, 75, 0.16);
+  color: var(--warn);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.pair-state[data-state="paired"] {
+  background: rgba(67, 209, 122, 0.14);
+  color: var(--ok);
+}
+
+.pair-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.pair-row input[type="password"] {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: #151518;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  direction: ltr;
+  text-align: start;
+}
+
+.pair-btn {
+  flex: none;
+  padding: 7px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(62, 166, 255, 0.4);
+  background: rgba(62, 166, 255, 0.1);
+  color: var(--accent);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.pair-btn:hover {
+  background: rgba(62, 166, 255, 0.18);
+}
+
+.pair-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.pair-feedback[data-state="ok"] {
+  color: var(--ok);
+}
+
+.pair-feedback[data-state="error"] {
   color: var(--bad);
 }
 

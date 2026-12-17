@@ -10,6 +10,10 @@ let currentConfig = null;
 let lastCaptionStatus = null;
 let currentLang = "en";
 let healthView = { state: "checking", kind: "checking" };
+const PAIRING_TOKEN_KEY = "pairingToken";
+let pairingHasToken = false;
+let pairingBusy = false;
+let pairingFeedbackState = null;
 
 const LANG_SAMPLES = {
   fa: { rtl: true, text: "هیچ‌وقت رهایت نمی‌کنم" },
@@ -55,7 +59,14 @@ const els = {
   setupOfflineMessage: document.getElementById("setupOfflineMessage"),
   setupOfflineCommand: document.getElementById("setupOfflineCommand"),
   setupScriptsHint: document.getElementById("setupScriptsHint"),
+  setupPairing: document.getElementById("setupPairing"),
+  setupPairingMessage: document.getElementById("setupPairingMessage"),
+  setupPairingAction: document.getElementById("setupPairingAction"),
   setupAction: document.getElementById("setupAction"),
+  pairingState: document.getElementById("pairingState"),
+  pairingToken: document.getElementById("pairingToken"),
+  pairToken: document.getElementById("pairToken"),
+  pairingFeedback: document.getElementById("pairingFeedback"),
   captionSource: document.getElementById("captionSource"),
   captionBadge: document.getElementById("captionBadge"),
   copyDiagnostics: document.getElementById("copyDiagnostics"),
@@ -160,9 +171,13 @@ function renderHealthStatus() {
       variant: view.variant || null,
       status: view.status,
     });
-    text = info.code === "backend_unreachable"
-      ? `${info.message} ${t("statusStartBackendHint")}`
-      : info.message;
+    if (info.code === "pairing_required" || info.code === "pairing_invalid") {
+      text = info.message;
+    } else {
+      text = info.code === "backend_unreachable"
+        ? `${info.message} ${t("statusStartBackendHint")}`
+        : info.message;
+    }
   } else {
     text = t("statusChecking");
   }
@@ -174,6 +189,7 @@ function renderHealthStatus() {
 function renderSetupCard() {
   if (!els.setupCard) return;
   const view = healthView || { state: "checking", kind: "checking" };
+  if (els.setupPairing) els.setupPairing.hidden = true;
   if (view.kind === "noKey" || view.kind === "modelMissing") {
     els.setupCard.hidden = false;
     els.setupCard.dataset.mode = "setup";
@@ -186,6 +202,20 @@ function renderSetupCard() {
       variant: view.variant || null,
       status: view.status,
     });
+    if (info.code === "pairing_required" || info.code === "pairing_invalid") {
+      els.setupCard.hidden = false;
+      els.setupCard.dataset.mode = "pairing";
+      els.setupTitle.textContent = t("setupPairingTitle");
+      els.setupSteps.hidden = true;
+      els.setupOffline.hidden = true;
+      if (els.setupPairing) {
+        els.setupPairing.hidden = false;
+        if (els.setupPairingMessage) els.setupPairingMessage.textContent = info.message || "";
+        if (els.setupPairingAction) els.setupPairingAction.textContent = info.action || "";
+      }
+      els.setupAction.textContent = t("setupRetry");
+      return;
+    }
     els.setupCard.hidden = false;
     els.setupCard.dataset.mode = "offline";
     els.setupTitle.textContent = t("setupOfflineTitle");
@@ -287,12 +317,17 @@ function applyLanguage(lang) {
   document.querySelectorAll("[data-i18n-title]").forEach((el) => {
     el.setAttribute("title", t(el.getAttribute("data-i18n-title")));
   });
+  document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
+    el.setAttribute("placeholder", t(el.getAttribute("data-i18n-placeholder")));
+  });
   if (els.popupLang) els.popupLang.value = currentLang;
   if (els.copyDiagnostics && !els.copyDiagnostics.disabled) {
     els.copyDiagnostics.dataset.copied = "false";
     els.copyDiagnostics.textContent = t("copyDiagnostics");
   }
   renderCacheFeedback();
+  renderPairingState();
+  renderPairingFeedback();
   renderHealthStatus();
   renderCaptionStatus(lastCaptionStatus);
   renderPreview();
@@ -312,6 +347,70 @@ function renderCacheFeedback() {
   els.cacheFeedback.hidden = false;
   els.cacheFeedback.textContent = t(cacheFeedbackState.key);
   els.cacheFeedback.dataset.state = cacheFeedbackState.state || "";
+}
+
+function renderPairingState() {
+  if (!els.pairingState) return;
+  els.pairingState.textContent = t(pairingHasToken ? "pairingPaired" : "pairingUnpaired");
+  els.pairingState.dataset.state = pairingHasToken ? "paired" : "unpaired";
+}
+
+function renderPairingFeedback() {
+  if (!els.pairingFeedback) return;
+  if (!pairingFeedbackState) {
+    els.pairingFeedback.hidden = true;
+    els.pairingFeedback.textContent = "";
+    els.pairingFeedback.dataset.state = "";
+    return;
+  }
+  els.pairingFeedback.hidden = false;
+  els.pairingFeedback.textContent = t(pairingFeedbackState.key);
+  els.pairingFeedback.dataset.state = pairingFeedbackState.state || "";
+}
+
+async function refreshPairingState() {
+  try {
+    const stored = await chrome.storage.local.get(PAIRING_TOKEN_KEY);
+    const token = stored && typeof stored[PAIRING_TOKEN_KEY] === "string" ? stored[PAIRING_TOKEN_KEY] : "";
+    pairingHasToken = token.trim().length > 0;
+  } catch (_err) {
+    pairingHasToken = false;
+  }
+  renderPairingState();
+}
+
+async function savePairingToken() {
+  if (!els.pairingToken || !els.pairToken || pairingBusy) return;
+  const token = String(els.pairingToken.value || "").trim();
+  if (!token) {
+    pairingFeedbackState = { key: "pairingEmpty", state: "error" };
+    renderPairingFeedback();
+    return;
+  }
+  if (/[\s\x00-\x1f\x7f]/.test(token)) {
+    pairingFeedbackState = { key: "pairingInvalidInput", state: "error" };
+    renderPairingFeedback();
+    return;
+  }
+  pairingBusy = true;
+  els.pairToken.disabled = true;
+  els.pairToken.textContent = t("pairingSaving");
+  try {
+    await chrome.storage.local.set({ [PAIRING_TOKEN_KEY]: token });
+    els.pairingToken.value = "";
+    pairingHasToken = true;
+    renderPairingState();
+    pairingFeedbackState = { key: "pairingSaved", state: "ok" };
+    renderPairingFeedback();
+    checkHealth();
+  } catch (_err) {
+    pairingFeedbackState = { key: "pairingSaveFailed", state: "error" };
+    renderPairingFeedback();
+  } finally {
+    pairingBusy = false;
+    els.pairToken.disabled = false;
+    els.pairToken.textContent = t("pairButton");
+  }
 }
 
 async function clearTranslationCache() {
@@ -401,7 +500,7 @@ function sendMessage(message) {
 
 async function checkHealth() {
   setHealthView("checking", "checking");
-  const res = await sendMessage({ type: "api", method: "GET", path: "/health", options: { timeoutMs: 4000 } });
+  const res = await sendMessage({ type: "api", method: "GET", path: "/status", options: { timeoutMs: 4000 } });
   if (!res || !res.ok) {
     const code = Errors ? Errors.normalizeCode((res && res.code) || "backend_unreachable", catalogue) : "backend_unreachable";
     const info = errorInfo(code, { variant: res && res.variant, status: res && res.status });
@@ -520,7 +619,7 @@ async function buildAndCopyDiagnostics() {
   const tab = await getActiveTab();
   const isYouTube = !!tab && typeof tab.id === "number" && /^https:\/\/www\.youtube\.com\//.test(tab.url || "");
   const [healthRes, configRes, pageStatus, settings] = await Promise.all([
-    sendMessage({ type: "api", method: "GET", path: "/health", options: { timeoutMs: 4000 } }),
+    sendMessage({ type: "api", method: "GET", path: "/status", options: { timeoutMs: 4000 } }),
     sendMessage({ type: "api", method: "GET", path: "/config", options: { timeoutMs: 4000 } }),
     isYouTube ? requestCaptionStatus(tab.id) : Promise.resolve(lastCaptionStatus),
     readSettings(),
@@ -699,6 +798,19 @@ function bindControls() {
       checkHealth();
     });
   }
+  if (els.pairToken) {
+    els.pairToken.addEventListener("click", () => {
+      savePairingToken();
+    });
+  }
+  if (els.pairingToken) {
+    els.pairingToken.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        savePairingToken();
+      }
+    });
+  }
   if (els.copyDiagnostics) {
     els.copyDiagnostics.addEventListener("click", () => {
       buildAndCopyDiagnostics().catch(() => {
@@ -725,6 +837,7 @@ async function init() {
   });
   applyLanguage(lang);
   bindControls();
+  await refreshPairingState();
 
   checkHealth();
   checkCaptionStatus();

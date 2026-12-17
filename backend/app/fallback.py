@@ -8,6 +8,7 @@ from .cache import CacheStore
 from .config import Settings
 from .errors import message as catalog_message, normalize_code
 from .provider import ProviderClient, ProviderError
+from .security import redact_text
 from .translate import TranslationError, language_name, translate_cues
 from .youtube import CaptionsError, FallbackError, transcribe_video
 
@@ -152,10 +153,11 @@ async def run_generation_job(settings: Settings, store: CacheStore, job: dict) -
         update(status="done", stage="done", progress=100, message="Subtitles ready.", cues=cues, error=None)
     except (ProviderError, TranslationError, FallbackError, CaptionsError) as exc:
         code = normalize_code(getattr(exc, "code", "internal_error"))
+        safe_message = redact_text(exc.message)
         logger.warning("Subtitle generation failed for %s (%s)", video_id, code)
         job["status"] = "error"
-        job["message"] = exc.message
-        job["error"] = {"code": code, "message": exc.message}
+        job["message"] = safe_message
+        job["error"] = {"code": code, "message": safe_message}
         if warnings:
             job["warnings"] = warnings
         if code == "quota_exceeded" and getattr(exc, "status_code", None) == 429:

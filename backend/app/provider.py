@@ -11,6 +11,7 @@ import httpx
 from .config import Settings
 from .errors import message as catalog_message
 from .retry import parse_retry_after
+from .security import redact_text
 
 logger = logging.getLogger("ytst.provider")
 
@@ -66,7 +67,7 @@ def _model_not_found(detail: str) -> bool:
 
 def _map_http_error(resp: httpx.Response, model_setting: str = "TRANSLATE_MODEL") -> ProviderError:
     status = resp.status_code
-    detail = _detail_from_response(resp)
+    detail = redact_text(_detail_from_response(resp))
     if status in (401, 403):
         return ProviderError(
             401,
