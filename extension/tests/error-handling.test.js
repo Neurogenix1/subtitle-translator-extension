@@ -316,7 +316,7 @@ test("retry helpers cap attempts, use backoff and only retry idempotent requests
 
   assert.equal(Errors.isIdempotentRequest("GET", "/health"), true);
   assert.equal(Errors.isIdempotentRequest("HEAD", "/health"), true);
-  assert.equal(Errors.isIdempotentRequest("POST", "/translate-cues"), true);
+  assert.equal(Errors.isIdempotentRequest("POST", "/translate-cues"), false);
   assert.equal(Errors.isIdempotentRequest("POST", "/captions"), true);
   assert.equal(Errors.isIdempotentRequest("POST", "/generate-subtitles"), false);
 });

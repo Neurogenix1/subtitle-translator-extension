@@ -359,8 +359,9 @@ def test_translate_fallback_splits_into_smaller_batches(settings):
 
 def test_translate_fallback_falls_back_to_per_cue_then_original(settings):
     store = CacheStore(settings.cache_dir)
-    # Top-level batch fails 3 times, then per-cue: cue 1 fails 3 times, cue 2 succeeds.
-    client = FakeChatClient(["bad", "bad", "bad", "bad", "bad", "bad", "[2] ترجمه Line 2"])
+    # Top-level batch fails 3 times, then per-cue: cues 1 and 2 succeed, cue 3
+    # hits the total 6-attempt provider budget and stays original.
+    client = FakeChatClient(["bad", "bad", "bad", echo, echo, "bad"])
     warnings = []
     result, cached = asyncio.run(
         translate_cues(
@@ -368,21 +369,23 @@ def test_translate_fallback_falls_back_to_per_cue_then_original(settings):
             store,
             "video123456",
             "fa",
-            make_cues(2),
+            make_cues(3),
             client=client,
             fallback=True,
             warnings=warnings,
         )
     )
     assert cached is False
-    assert len(client.calls) == 7
-    assert [cue["text"] for cue in result] == ["Line 1", "ترجمه Line 2"]
-    assert any(item["code"] == "translation_format_error" for item in warnings)
+    assert len(client.calls) == 6
+    assert [cue["text"] for cue in result] == ["ترجمه Line 1", "ترجمه Line 2", "Line 3"]
+    assert [cue.get("status") for cue in result] == ["ok", "ok", "failed"]
     warning = next(item for item in warnings if item["code"] == "translation_format_error")
-    assert warning["cue_ids"] == [1]
+    assert warning["cue_ids"] == [3]
     cache = store.load_translations("video123456", "fa")
-    assert "1" not in cache
+    assert cache["1"]["status"] == "ok"
     assert cache["2"]["text"] == "ترجمه Line 2"
+    assert cache["3"]["status"] == "failed"
+    assert "text" not in cache["3"]
 
 
 def test_transcribe_video_reuses_cached_stt_chunks_and_reports_empty(settings, monkeypatch, tmp_path):

@@ -127,6 +127,7 @@
     sourceCues: [],
     sourceKind: null,
     translated: new Map(),
+    failedCueIds: new Set(),
     renderKey: null,
     placementKey: null,
     placementCheckedAt: 0,
@@ -2198,7 +2199,14 @@
     let translatedText = "";
     if (cue) {
       originalText = state.sourceKind === "generated_translated" ? "" : cue.text || "";
-      translatedText = state.translated.has(cue.id) ? normalizeDisplayText(state.translated.get(cue.id)) : "";
+      if (state.translated.has(cue.id)) {
+        translatedText = normalizeDisplayText(state.translated.get(cue.id));
+      } else if (state.failedCueIds && state.failedCueIds.has(cue.id)) {
+        // A failed cue falls back to its source text instead of disappearing.
+        translatedText = normalizeDisplayText(cue.text || "");
+      } else {
+        translatedText = "";
+      }
     }
     const content = prepareSubtitleText({
       displayMode: state.settings.displayMode,
@@ -2346,6 +2354,7 @@
     state.sourceCues = [];
     state.sourceKind = null;
     state.translated = new Map();
+    state.failedCueIds = new Set();
     state.renderKey = null;
     state.placementKey = null;
     state.placementCheckedAt = 0;
@@ -2436,6 +2445,7 @@
     state.captionMeta = cached.captionMeta || null;
     const merged = CacheApi.mergeCachedTranslations(cues, cached);
     state.translated = merged.map;
+    state.failedCueIds = new Set(merged.failedIds || []);
     if (cached.model) state.translateModel = cached.model;
     state.renderKey = null;
     setMode("ready");
@@ -2454,10 +2464,21 @@
     });
   }
 
+  function excludedCueIdsForRun(run) {
+    const excluded = new Set();
+    if (!run) return excluded;
+    for (const id of run.inFlightIds || []) excluded.add(id);
+    for (const id of run.failedIds || []) excluded.add(id);
+    return excluded;
+  }
+
   function updateTranslationBadge() {
     if (!state.settings.enabled) return;
     const total = state.sourceCues.length;
-    const done = state.translated.size;
+    const runFailed = state.translationRun && state.translationRun.failedIds
+      ? state.translationRun.failedIds.size
+      : 0;
+    const done = Math.min(total, state.translated.size + runFailed);
     const progress = total > 0 ? Math.round((done / total) * 100) : 0;
     setBadge(tr("translatingSubtitles", { done, total }), "progress", { progress });
   }
@@ -2469,6 +2490,7 @@
       active: true,
       failed: false,
       inFlightIds: new Set(),
+      failedIds: new Set(),
       priorityPromise: null,
       priorityAgain: false,
       modelPromise: resolveTranslateModel(gen),
@@ -2486,7 +2508,17 @@
       if (!model) return;
       if (isStale(gen) || state.contextInvalidated) return;
       const translations = {};
-      for (const [id, text] of state.translated) translations[String(id)] = String(text == null ? "" : text);
+      const statuses = {};
+      for (const cue of state.sourceCues) {
+        const key = String(cue.id);
+        if (state.translated.has(cue.id)) {
+          statuses[key] = "ok";
+          translations[key] = String(state.translated.get(cue.id) == null ? "" : state.translated.get(cue.id));
+        } else {
+          // Failed or not-yet-translated cues stay explicitly retryable on next load.
+          statuses[key] = "failed";
+        }
+      }
       const res = await sendToBackground({
         type: "cachePut",
         videoId: state.videoId,
@@ -2494,6 +2526,7 @@
         model,
         cues: state.sourceCues.map((cue) => ({ id: cue.id, start: cue.start, end: cue.end, text: cue.text })),
         translations,
+        statuses,
         sourceKind: state.sourceKind,
         captionMeta: state.captionMeta,
       });
@@ -2531,6 +2564,21 @@
     });
   }
 
+  function markCueFailed(cueId, run) {
+    const id = Number(cueId);
+    if (!Number.isInteger(id) || id <= 0) return;
+    state.translated.delete(id);
+    state.failedCueIds.add(id);
+    if (run && run.failedIds) run.failedIds.add(id);
+  }
+
+  function markCueTranslated(cueId, text) {
+    const id = Number(cueId);
+    if (!Number.isInteger(id) || id <= 0) return;
+    state.translated.set(id, normalizeDisplayText(text));
+    state.failedCueIds.delete(id);
+  }
+
   async function translateBatch(gen, run, batch) {
     for (const cue of batch) run.inFlightIds.add(cue.id);
     try {
@@ -2543,18 +2591,33 @@
           cues: batch.map((cue) => ({ id: cue.id, start: cue.start, end: cue.end, text: cue.text })),
         },
         300000,
-        { gen, maxAttempts: 3 }
+        { gen, maxAttempts: 1 }
       );
       if (isStale(gen) || state.contextInvalidated || !run.active) return { cancelled: true };
       if (res && res.cancelled) return { cancelled: true };
       if (!res || !res.ok) return { ok: false, res };
       if (res.data && Array.isArray(res.data.warnings)) displayWarnings(res.data.warnings);
+      const batchIds = new Set(batch.map((cue) => Number(cue.id)));
+      const returned = new Set();
       for (const item of (res.data && res.data.cues) || []) {
-        state.translated.set(Number(item.id), normalizeDisplayText(item.text));
+        if (!item || typeof item !== "object") continue;
+        const id = Number(item.id);
+        if (!batchIds.has(id)) continue;
+        returned.add(id);
+        if (item.status === "ok") {
+          markCueTranslated(id, item.text);
+        } else {
+          markCueFailed(id, run);
+        }
       }
-      // Never loop forever if the backend omitted a cue from its response.
+      for (const rawId of (res.data && res.data.failed_cue_ids) || []) {
+        const id = Number(rawId);
+        if (batchIds.has(id)) markCueFailed(id, run);
+      }
+      // Never loop forever or cache empties if the backend omitted a cue.
       for (const cue of batch) {
-        if (!state.translated.has(cue.id)) state.translated.set(cue.id, "");
+        const id = Number(cue.id);
+        if (!returned.has(id)) markCueFailed(id, run);
       }
       updateTranslationBadge();
       renderNow();
@@ -2568,11 +2631,11 @@
     let first = true;
     while (!isStale(gen) && run.active && !state.contextInvalidated) {
       const missingCount = state.sourceCues.reduce(
-        (count, cue) => count + (state.translated.has(cue.id) ? 0 : 1),
+        (count, cue) => count + (state.translated.has(cue.id) || run.failedIds.has(cue.id) ? 0 : 1),
         0
       );
       if (!missingCount) break;
-      const batch = pickNextBatch(first ? FIRST_BATCH_SIZE : BATCH_SIZE, run.inFlightIds);
+      const batch = pickNextBatch(first ? FIRST_BATCH_SIZE : BATCH_SIZE, excludedCueIdsForRun(run));
       if (!batch.length) {
         if (run.priorityPromise) {
           await run.priorityPromise;
@@ -2593,7 +2656,9 @@
     if (isStale(gen) || !run.active || state.contextInvalidated) return;
     if (run.priorityPromise) await run.priorityPromise;
     if (isStale(gen) || !run.active || state.contextInvalidated) return;
-    const allDone = state.sourceCues.length > 0 && state.sourceCues.every((cue) => state.translated.has(cue.id));
+    const allDone =
+      state.sourceCues.length > 0 &&
+      state.sourceCues.every((cue) => state.translated.has(cue.id) || run.failedIds.has(cue.id));
     if (!allDone) return;
     clearErrorUi();
     setMode("ready");
@@ -2612,7 +2677,7 @@
       run.priorityAgain = true;
       return;
     }
-    const batch = pickNextBatch(BATCH_SIZE, run.inFlightIds);
+    const batch = pickNextBatch(BATCH_SIZE, excludedCueIdsForRun(run));
     if (!batch.length) return;
     const gen = run.gen;
     run.priorityPromise = (async () => {
@@ -2642,6 +2707,7 @@
     state.lastError = null;
     setMode("translating");
     state.translated = new Map();
+    state.failedCueIds = new Set();
     state.renderKey = null;
     if (state.settings.displayMode === "translated") hideSubtitles();
     updateTranslationBadge();
@@ -2660,8 +2726,9 @@
     if (cached) {
       if (cached.model) state.translateModel = cached.model;
       const merged = CacheApi.mergeCachedTranslations(state.sourceCues, cached);
+      state.translated = merged.map;
+      state.failedCueIds = new Set(merged.failedIds || []);
       if (merged.matched > 0) {
-        state.translated = merged.map;
         updateTranslationBadge();
         renderNow();
       }
@@ -3000,6 +3067,7 @@
         state.sourceKind = "generated_translated";
         state.captionMeta = { strategy: "generated", auto: null, lang: "", kind: "" };
         state.translated = new Map(doneCues.map((cue) => [cue.id, cue.text]));
+        state.failedCueIds = new Set();
         setMode("ready");
         state.renderKey = null;
         setBadge(tr("subtitlesReady"), "success");

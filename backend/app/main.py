@@ -30,7 +30,7 @@ from .security import (
     install_log_redaction,
     redact_text,
 )
-from .translate import TranslationError, translate_cues
+from .translate import TranslationError, translate_cues, translation_idempotency_key
 from .youtube import CaptionsError, FallbackError, fetch_captions
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -172,6 +172,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.jobs = {}
     app.state.active_jobs = {}
     app.state.tasks = set()
+    app.state.translate_inflight = {}
     app.state.token_store = token_store
     app.state.rate_limiter = rate_limiter
 
@@ -201,37 +202,69 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/translate-cues")
     async def translate_cues_endpoint(req: TranslateCuesRequest) -> dict:
         if not req.cues:
-            return {"video_id": req.video_id, "target_lang": req.target_lang, "cues": [], "cached": True, "warnings": []}
+            return {
+                "video_id": req.video_id,
+                "target_lang": req.target_lang,
+                "cues": [],
+                "cached": True,
+                "failed_cue_ids": [],
+                "warnings": [],
+            }
         cues = [cue.model_dump() for cue in req.cues]
-        warnings: list[dict] = []
-        async with ProviderClient(settings) as client:
-            try:
-                translated, cached = await translate_cues(
-                    settings,
-                    store,
-                    req.video_id,
-                    req.target_lang,
-                    cues,
-                    client=client,
-                    fallback=True,
-                    warnings=warnings,
+        idempotency_key = translation_idempotency_key(req.video_id, req.target_lang, cues)
+        inflight: dict[str, asyncio.Task] = app.state.translate_inflight
+        task = inflight.get(idempotency_key)
+        if task is None:
+
+            async def _translate_request() -> dict:
+                warnings: list[dict] = []
+                async with ProviderClient(settings) as client:
+                    translated, cached = await translate_cues(
+                        settings,
+                        store,
+                        req.video_id,
+                        req.target_lang,
+                        cues,
+                        client=client,
+                        fallback=True,
+                        warnings=warnings,
+                    )
+                failed_cue_ids = sorted(
+                    int(cue["id"])
+                    for cue in translated
+                    if cue.get("status") == "failed"
                 )
-            except (ProviderError, TranslationError) as exc:
-                code = normalize_code(exc.code)
-                logger.warning("translate-cues failed for %s (%s)", req.video_id, code)
-                headers: dict[str, str] | None = None
-                if code == "quota_exceeded" and getattr(exc, "status_code", None) == 429:
-                    retry_after = getattr(exc, "retry_after", None)
-                    seconds = max(1, int(round(float(retry_after)))) if retry_after is not None else 1
-                    headers = {"Retry-After": str(seconds)}
-                raise _http_error(exc.status_code, code, exc.message, headers) from None
-        return {
-            "video_id": req.video_id,
-            "target_lang": req.target_lang,
-            "cues": translated,
-            "cached": cached,
-            "warnings": warnings,
-        }
+                return {
+                    "video_id": req.video_id,
+                    "target_lang": req.target_lang,
+                    "cues": translated,
+                    "cached": cached,
+                    "failed_cue_ids": failed_cue_ids,
+                    "warnings": warnings,
+                }
+
+            task = asyncio.create_task(_translate_request())
+            inflight[idempotency_key] = task
+
+            def _cleanup(done: asyncio.Task, key: str = idempotency_key, current: asyncio.Task = task) -> None:
+                if inflight.get(key) is current:
+                    inflight.pop(key, None)
+                if not done.cancelled():
+                    done.exception()
+
+            task.add_done_callback(_cleanup)
+
+        try:
+            return await asyncio.shield(task)
+        except (ProviderError, TranslationError) as exc:
+            code = normalize_code(exc.code)
+            logger.warning("translate-cues failed for %s (%s)", req.video_id, code)
+            headers: dict[str, str] | None = None
+            if code == "quota_exceeded" and getattr(exc, "status_code", None) == 429:
+                retry_after = getattr(exc, "retry_after", None)
+                seconds = max(1, int(round(float(retry_after)))) if retry_after is not None else 1
+                headers = {"Retry-After": str(seconds)}
+            raise _http_error(exc.status_code, code, exc.message, headers) from None
 
     @app.post("/captions")
     async def captions_endpoint(req: CaptionsRequest) -> dict:

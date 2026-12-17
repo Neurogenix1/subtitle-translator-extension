@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import logging
 import re
 from typing import Callable
@@ -11,11 +13,12 @@ from .cache import CacheStore
 from .config import Settings
 from .errors import message as catalog_message, warning_payload
 from .provider import ProviderClient
-from .retry import provider_error_retryable, retry_async
+from .retry import provider_error_retryable, retry_delay_for
 
 logger = logging.getLogger("ytst.translate")
 
 MAX_ATTEMPTS = 3
+MAX_PROVIDER_ATTEMPTS = 6
 
 LANGUAGES: dict[str, str] = {
     "fa": "Persian (Farsi)",
@@ -49,6 +52,57 @@ class TranslationError(Exception):
         self.status_code = status_code
         self.code = code
         self.message = message
+
+
+class TranslationBudgetExceeded(Exception):
+    """Raised when a translation request has used its total provider-call budget."""
+
+
+class ProviderAttemptBudget:
+    """Single request-scoped budget shared by every batch/retry fallback path."""
+
+    def __init__(self, max_attempts: int = MAX_PROVIDER_ATTEMPTS):
+        self.max_attempts = max(1, int(max_attempts))
+        self.used = 0
+
+    @property
+    def exhausted(self) -> bool:
+        return self.used >= self.max_attempts
+
+    def consume(self) -> None:
+        if self.exhausted:
+            raise TranslationBudgetExceeded()
+        self.used += 1
+
+
+def translation_idempotency_key(video_id: str, target_lang: str, cues: list[dict]) -> str:
+    """Stable key for identical in-flight /translate-cues requests."""
+    canonical_cues: list[dict] = []
+    for cue in cues or []:
+        if not isinstance(cue, dict):
+            continue
+        try:
+            cue_id = int(cue.get("id"))
+            start = float(cue.get("start", 0.0))
+            end = float(cue.get("end", 0.0))
+        except (TypeError, ValueError):
+            continue
+        canonical_cues.append(
+            {
+                "id": cue_id,
+                "start": start,
+                "end": end,
+                "text": _clean(cue.get("text", "")),
+            }
+        )
+    canonical_cues.sort(key=lambda item: (item["id"], item["start"], item["end"], item["text"]))
+    payload = {
+        "video_id": str(video_id or "").strip(),
+        "target_lang": str(target_lang or "").strip().replace("_", "-").lower(),
+        "cues": canonical_cues,
+    }
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def language_name(code: str) -> str:
@@ -254,6 +308,7 @@ async def _translate_batch(
     context_before: list[dict] | None = None,
     context_after: list[dict] | None = None,
     glossary: dict[str, str] | None = None,
+    budget: ProviderAttemptBudget | None = None,
 ) -> dict[int, str]:
     expected_ids = [int(cue["id"]) for cue in batch]
     base_messages = _messages_for(
@@ -266,12 +321,32 @@ async def _translate_batch(
     messages = base_messages
     max_tokens = min(8192, max(1500, len(batch) * 128))
     last_error = "unknown error"
+    attempt_budget = budget or ProviderAttemptBudget()
+    last_provider_error: Exception | None = None
 
     for attempt in range(1, MAX_ATTEMPTS + 1):
-        raw = await retry_async(
-            lambda: client.chat(messages, max_tokens=max_tokens),
-            should_retry=lambda exc, _attempt: provider_error_retryable(exc),
-        )
+        attempt_budget.consume()
+        try:
+            raw = await client.chat(messages, max_tokens=max_tokens)
+        except Exception as exc:  # noqa: BLE001 - retry predicate decides what is transient
+            if not provider_error_retryable(exc):
+                raise
+            last_provider_error = exc
+            if attempt >= MAX_ATTEMPTS:
+                raise
+            delay = retry_delay_for(exc, attempt)
+            logger.warning(
+                "Translation batch [%s..%s] attempt %d/%d transport failure; retrying in %.2fs",
+                expected_ids[0],
+                expected_ids[-1],
+                attempt,
+                MAX_ATTEMPTS,
+                delay,
+            )
+            if delay > 0:
+                await asyncio.sleep(delay)
+            continue
+        last_provider_error = None
         parsed, error = parse_translations(raw, expected_ids)
         if parsed is not None:
             return parsed
@@ -297,6 +372,8 @@ async def _translate_batch(
             },
         ]
 
+    if last_provider_error is not None:
+        raise last_provider_error
     raise TranslationError(
         "bad_model_output",
         catalog_message("translation_format_error", "en"),
@@ -311,6 +388,7 @@ async def _try_single_cue(
     context_before: list[dict] | None = None,
     context_after: list[dict] | None = None,
     glossary: dict[str, str] | None = None,
+    budget: ProviderAttemptBudget | None = None,
 ) -> tuple[dict[int, str], list[int]]:
     cue_id = int(cue["id"])
     try:
@@ -322,9 +400,13 @@ async def _try_single_cue(
                 context_before=context_before,
                 context_after=context_after,
                 glossary=glossary,
+                budget=budget,
             ),
             [],
         )
+    except TranslationBudgetExceeded:
+        logger.warning("Provider attempt budget exhausted before cue %s; keeping original text", cue_id)
+        return {}, [cue_id]
     except TranslationError as exc:
         if exc.code not in ("bad_model_output", "translation_format_error"):
             raise
@@ -340,8 +422,12 @@ async def _translate_batch_resilient(
     context_before: list[dict] | None = None,
     context_after: list[dict] | None = None,
     glossary: dict[str, str] | None = None,
+    budget: ProviderAttemptBudget | None = None,
 ) -> tuple[dict[int, str], list[int]]:
     """Smaller batches, then per-cue; failed cues keep original text instead of failing the video."""
+
+    attempt_budget = budget or ProviderAttemptBudget()
+    all_ids = [int(cue["id"]) for cue in batch]
 
     def call(chunk: list[dict]):
         return _translate_batch(
@@ -351,22 +437,28 @@ async def _translate_batch_resilient(
             context_before=context_before,
             context_after=context_after,
             glossary=glossary,
+            budget=attempt_budget,
         )
 
     try:
         return await call(batch), []
+    except TranslationBudgetExceeded:
+        return {}, all_ids
     except TranslationError as exc:
         if exc.code not in ("bad_model_output", "translation_format_error"):
             raise
         if len(batch) == 1:
             logger.warning("Translation format failed for cue %s; keeping original text", batch[0]["id"])
-            return {}, [int(batch[0]["id"])]
+            return {}, all_ids
 
     logger.warning("Batch [%d..%d] failed format validation; trying smaller batches", batch[0]["id"], batch[-1]["id"])
     translations: dict[int, str] = {}
     failed: list[int] = []
     chunk_size = max(1, min(10, len(batch) // 2))
     for offset in range(0, len(batch), chunk_size):
+        if attempt_budget.exhausted:
+            failed.extend(int(cue["id"]) for cue in batch[offset:])
+            break
         chunk = batch[offset : offset + chunk_size]
         if len(chunk) == 1:
             part, part_failed = await _try_single_cue(
@@ -376,25 +468,32 @@ async def _translate_batch_resilient(
                 context_before=context_before,
                 context_after=context_after,
                 glossary=glossary,
+                budget=attempt_budget,
             )
         else:
             try:
                 part, part_failed = await call(chunk), []
+            except TranslationBudgetExceeded:
+                part, part_failed = {}, [int(cue["id"]) for cue in chunk]
             except TranslationError as exc:
                 if exc.code not in ("bad_model_output", "translation_format_error"):
                     raise
-                part, part_failed = {}, []
-                for cue in chunk:
-                    single, single_failed = await _try_single_cue(
-                        client,
-                        lang_name,
-                        cue,
-                        context_before=context_before,
-                        context_after=context_after,
-                        glossary=glossary,
-                    )
-                    part.update(single)
-                    part_failed.extend(single_failed)
+                if attempt_budget.exhausted:
+                    part, part_failed = {}, [int(cue["id"]) for cue in chunk]
+                else:
+                    part, part_failed = {}, []
+                    for cue in chunk:
+                        single, single_failed = await _try_single_cue(
+                            client,
+                            lang_name,
+                            cue,
+                            context_before=context_before,
+                            context_after=context_after,
+                            glossary=glossary,
+                            budget=attempt_budget,
+                        )
+                        part.update(single)
+                        part_failed.extend(single_failed)
         translations.update(part)
         failed.extend(part_failed)
     return translations, failed
@@ -455,21 +554,26 @@ async def translate_cues(
     async with _lock_for(settings, video_id, target_lang):
         cache = store.load_translations(video_id, target_lang)
         results: dict[int, str] = {}
+        statuses: dict[int, str] = {}
         to_translate: list[dict] = []
 
         for cue in cues:
             cue_id = int(cue["id"])
             source = _clean(cue.get("text", ""))
             entry = cache.get(str(cue_id))
-            # A cache entry only counts as a hit when it translates the same source text.
+            # A cache entry only counts as a hit when it is explicitly ok and
+            # translates the same source text. Failed/legacy entries are retried.
             if (
                 isinstance(entry, dict)
+                and entry.get("status") == "ok"
                 and isinstance(entry.get("text"), str)
                 and _clean(entry.get("source", "")) == source
             ):
                 results[cue_id] = entry["text"]
+                statuses[cue_id] = "ok"
             elif not source:
                 results[cue_id] = ""
+                statuses[cue_id] = "ok"
             else:
                 to_translate.append({"id": cue_id, "text": source, "start": cue["start"], "end": cue["end"]})
 
@@ -477,6 +581,7 @@ async def translate_cues(
         done = 0
         lang_name = language_name(target_lang)
         failed_cue_ids: list[int] = []
+        budget = ProviderAttemptBudget()
         ordered_cues = sorted(
             cues,
             key=lambda cue: (float(cue["start"]), float(cue["end"]), int(cue["id"])),
@@ -493,34 +598,57 @@ async def translate_cues(
                     context_before=context_before,
                     context_after=context_after,
                     glossary=settings.glossary,
+                    budget=budget,
                 )
                 failed_cue_ids.extend(failed)
             else:
-                translations = await _translate_batch(
-                    client,
-                    lang_name,
-                    batch,
-                    context_before=context_before,
-                    context_after=context_after,
-                    glossary=settings.glossary,
-                )
+                try:
+                    translations = await _translate_batch(
+                        client,
+                        lang_name,
+                        batch,
+                        context_before=context_before,
+                        context_after=context_after,
+                        glossary=settings.glossary,
+                        budget=budget,
+                    )
+                except TranslationBudgetExceeded as exc:
+                    raise TranslationError(
+                        "bad_model_output",
+                        catalog_message("translation_format_error", "en"),
+                    ) from exc
                 failed = []
+            failed_set = set(failed)
             for cue in batch:
                 cue_id = int(cue["id"])
                 if cue_id in translations:
                     text = format_translation(translations[cue_id], target_lang)
                     results[cue_id] = text
+                    statuses[cue_id] = "ok"
                     cache[str(cue_id)] = {
                         "source": cue["text"],
                         "text": text,
+                        "status": "ok",
                         "start": cue["start"],
                         "end": cue["end"],
                     }
                 elif fallback:
                     # Show the original line rather than failing the whole video.
                     results[cue_id] = cue["text"]
+                    statuses[cue_id] = "failed"
+                    cache[str(cue_id)] = {
+                        "source": cue["text"],
+                        "status": "failed",
+                        "start": cue["start"],
+                        "end": cue["end"],
+                    }
+                    if cue_id not in failed_set:
+                        failed_cue_ids.append(cue_id)
                 else:
-                    results[cue_id] = translations[cue_id]
+                    raise TranslationError(
+                        "bad_model_output",
+                        catalog_message("translation_format_error", "en"),
+                    )
             # Save after every batch so progress survives failures and remains progressive.
             add_warning(store.save_translations(video_id, target_lang, cache))
             done += len(batch)
@@ -536,6 +664,7 @@ async def translate_cues(
                 "start": float(cue["start"]),
                 "end": float(cue["end"]),
                 "text": results.get(int(cue["id"]), ""),
+                "status": statuses.get(int(cue["id"]), "failed"),
             }
             for cue in cues
         ]

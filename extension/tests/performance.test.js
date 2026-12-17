@@ -267,6 +267,7 @@ test("createInFlightDeduper shares concurrent identical requests and cleans up",
 // ---------------------------------------------------------------- cache keys, selection, eviction, merge
 
 test("cache key includes video, target language, model and version", () => {
+  assert.equal(Cache.CACHE_VERSION, 2);
   const base = { videoId: "abc123", targetLang: "fa", model: "gpt-4o-mini", version: 1 };
   const key = Cache.buildCacheKey(base);
   assert.equal(key, "ytst:v1:abc123:fa:gpt-4o-mini");
@@ -275,6 +276,10 @@ test("cache key includes video, target language, model and version", () => {
   assert.notEqual(Cache.buildCacheKey({ ...base, model: "gpt-4.1-mini" }), key);
   assert.notEqual(Cache.buildCacheKey({ ...base, version: 2 }), key);
   assert.equal(Cache.buildCacheKey({ ...base, version: 2 }), "ytst:v2:abc123:fa:gpt-4o-mini");
+  assert.equal(
+    Cache.buildCacheKey({ videoId: "abc123", targetLang: "fa", model: "gpt-4o-mini" }),
+    "ytst:v2:abc123:fa:gpt-4o-mini"
+  );
   assert.equal(Cache.buildCacheKey({ ...base, videoId: "" }), "");
   assert.equal(Cache.buildCacheKey({ ...base, targetLang: "" }), "");
   assert.equal(Cache.buildCacheKey({ ...base, version: 0 }), "");
@@ -286,31 +291,41 @@ test("cache key includes video, target language, model and version", () => {
 });
 
 test("selectCachedEntry honours exact model or latest matching entry", () => {
-  const make = (model, lastUsedAt, version = 1) => ({
+  const make = (model, lastUsedAt, version = Cache.CACHE_VERSION) => ({
     videoId: "vid1",
     targetLang: "fa",
     model,
     version,
     cues: [{ id: 1, start: 0, end: 1, text: "hi" }],
     translations: { 1: "سلام" },
+    statuses: { 1: "ok" },
     updatedAt: lastUsedAt,
     lastUsedAt,
   });
   const entries = [
     make("model-old", 100),
     make("model-new", 300),
-    make("model-new", 500, 2),
-    make("model-old", 200, 2),
+    make("model-new", 500, Cache.CACHE_VERSION + 1),
+    make("model-old", 200, Cache.CACHE_VERSION + 1),
   ];
   assert.equal(Cache.selectCachedEntry(entries, { videoId: "vid1", targetLang: "fa", model: "model-old" }).lastUsedAt, 100);
   assert.equal(Cache.selectCachedEntry(entries, { videoId: "vid1", targetLang: "fa" }).lastUsedAt, 300);
   assert.equal(
-    Cache.selectCachedEntry(entries, { videoId: "vid1", targetLang: "fa", version: 2 }).model,
+    Cache.selectCachedEntry(entries, { videoId: "vid1", targetLang: "fa", version: Cache.CACHE_VERSION + 1 }).model,
     "model-new"
   );
   assert.equal(Cache.selectCachedEntry(entries, { videoId: "vid1", targetLang: "fa", model: "missing" }), null);
   assert.equal(Cache.selectCachedEntry(entries, { videoId: "other", targetLang: "fa" }), null);
   assert.equal(Cache.selectCachedEntry(entries, { videoId: "vid1", targetLang: "en" }), null);
+  // Old version entries are ignored by default after the cache version bump.
+  assert.equal(
+    Cache.selectCachedEntry([make("model-old", 100, Cache.CACHE_VERSION - 1)], {
+      videoId: "vid1",
+      targetLang: "fa",
+      model: "model-old",
+    }),
+    null
+  );
 });
 
 test("planCacheEviction enforces entry and byte caps with LRU order while protecting the new entry", () => {
@@ -359,6 +374,7 @@ test("mergeCachedTranslations matches by id and source text and reports complete
       { id: 3, start: 4, end: 6, text: "old text" },
     ],
     translations: { 1: "سلام", 2: "جهان", 3: "قدیمی" },
+    statuses: { 1: "ok", 2: "ok", 3: "ok" },
   };
   const same = [
     { id: 1, start: 0, end: 2, text: "hello" },
@@ -368,6 +384,7 @@ test("mergeCachedTranslations matches by id and source text and reports complete
   const complete = Cache.mergeCachedTranslations(same, cached);
   assert.equal(complete.matched, 3);
   assert.equal(complete.complete, true);
+  assert.equal(complete.failedIds.size, 0);
   assert.equal(complete.map.get(2), "جهان");
 
   const changed = [
@@ -382,29 +399,50 @@ test("mergeCachedTranslations matches by id and source text and reports complete
   assert.equal(partial.map.has(3), false);
   assert.equal(partial.map.has(4), false);
 
+  const failedEntry = {
+    ...cached,
+    statuses: { 1: "ok", 2: "failed", 3: "ok" },
+  };
+  const failedMerge = Cache.mergeCachedTranslations(same, failedEntry);
+  assert.equal(failedMerge.matched, 2);
+  assert.equal(failedMerge.complete, false);
+  assert.equal(failedMerge.map.has(2), false);
+  assert.equal(failedMerge.failedIds.has(2), true);
+  assert.equal(failedMerge.failedIds.has(1), false);
+
+  // Missing status metadata (e.g. legacy entries) is treated as failed, not ok.
+  const legacyMerge = Cache.mergeCachedTranslations(same, {
+    cues: cached.cues,
+    translations: cached.translations,
+  });
+  assert.equal(legacyMerge.matched, 0);
+  assert.equal(legacyMerge.complete, false);
+  assert.equal(legacyMerge.failedIds.size, 3);
+
   const missingEntry = Cache.mergeCachedTranslations(same, null);
   assert.equal(missingEntry.matched, 0);
   assert.equal(missingEntry.complete, false);
+  assert.equal(missingEntry.failedIds.size, 0);
 });
 
 test("buildCacheRecord and normalizeCachedEntry detect complete translation sets", () => {
-  const record = Cache.buildCacheRecord(
-    {
-      videoId: "vid9",
-      targetLang: "fa",
-      model: "model-x",
-      cues: [
-        { id: 2, start: 2, end: 3, text: "b" },
-        { id: 1, start: 0, end: 1, text: "a" },
-      ],
-      translations: { 1: "الف", 2: "ب" },
-      sourceKind: "captions",
-      captionMeta: { strategy: "timedtext-hook", auto: false, lang: "en", kind: "" },
-    },
-    { now: 1234 }
-  );
+  const baseInput = {
+    videoId: "vid9",
+    targetLang: "fa",
+    model: "model-x",
+    cues: [
+      { id: 2, start: 2, end: 3, text: "b" },
+      { id: 1, start: 0, end: 1, text: "a" },
+    ],
+    translations: { 1: "الف", 2: "ب" },
+    statuses: { 1: "ok", 2: "ok" },
+    sourceKind: "captions",
+    captionMeta: { strategy: "timedtext-hook", auto: false, lang: "en", kind: "" },
+  };
+  const record = Cache.buildCacheRecord(baseInput, { now: 1234 });
   assert.ok(record);
-  assert.equal(record.key, "ytst:v1:vid9:fa:model-x");
+  assert.equal(record.key, "ytst:v2:vid9:fa:model-x");
+  assert.equal(record.version, 2);
   assert.deepEqual(record.cues.map((cue) => cue.id), [1, 2]);
   assert.equal(record.complete, true);
   assert.ok(record.size > 0);
@@ -417,6 +455,30 @@ test("buildCacheRecord and normalizeCachedEntry detect complete translation sets
   const incomplete = Cache.normalizeCachedEntry({ ...record, translations: { 1: "الف" } });
   assert.equal(incomplete.complete, false);
   assert.equal(Cache.isCacheEntryComplete(incomplete), false);
+
+  // A failed cue stays explicitly failed, its text is not stored, and the entry is incomplete.
+  const failedRecord = Cache.buildCacheRecord({
+    ...baseInput,
+    statuses: { 1: "ok", 2: "failed" },
+  });
+  assert.equal(failedRecord.complete, false);
+  assert.equal(failedRecord.statuses["1"], "ok");
+  assert.equal(failedRecord.statuses["2"], "failed");
+  assert.equal(failedRecord.translations["1"], "الف");
+  assert.equal(Object.prototype.hasOwnProperty.call(failedRecord.translations, "2"), false);
+
+  // Missing/unknown status metadata can never promote an entry to complete.
+  const noStatuses = Cache.buildCacheRecord({ ...baseInput, statuses: undefined });
+  assert.equal(noStatuses.complete, false);
+  assert.deepEqual(noStatuses.translations, {});
+  const unknownStatus = Cache.buildCacheRecord({
+    ...baseInput,
+    statuses: { 1: "ok", 2: "weird" },
+  });
+  assert.equal(unknownStatus.statuses["2"], "failed");
+  assert.equal(unknownStatus.complete, false);
+  assert.equal(Object.prototype.hasOwnProperty.call(unknownStatus.translations, "2"), false);
+
   assert.equal(Cache.buildCacheRecord({ videoId: "", targetLang: "fa", cues: [] }), null);
   assert.equal(Cache.normalizeCachedEntry(null), null);
 });
@@ -434,17 +496,26 @@ test("IndexedDB cache stores, touches, selects latest, evicts LRU and clears ent
     { id: 2, start: 2, end: 4, text: "world" },
   ];
   const translations = { 1: "سلام", 2: "جهان" };
-  await Cache.cachePut({ videoId: "v1", targetLang: "fa", model: "m1", cues, translations });
+  const statuses = { 1: "ok", 2: "ok" };
+  await Cache.cachePut({ videoId: "v1", targetLang: "fa", model: "m1", cues, translations, statuses });
   await sleepMs(5);
   const hit = await Cache.cacheGet({ videoId: "v1", targetLang: "fa", model: "m1" });
   assert.ok(hit);
   assert.equal(hit.translations["1"], "سلام");
+  assert.deepEqual(hit.statuses, statuses);
   assert.equal(hit.complete, true);
   assert.ok(hit.lastUsedAt > 0);
 
   // Unknown model falls back to the most recently used matching entry.
   await sleepMs(5);
-  await Cache.cachePut({ videoId: "v1", targetLang: "fa", model: "m2", cues, translations: { 1: "درود", 2: "دنیا" } });
+  await Cache.cachePut({
+    videoId: "v1",
+    targetLang: "fa",
+    model: "m2",
+    cues,
+    translations: { 1: "درود", 2: "دنیا" },
+    statuses,
+  });
   const latest = await Cache.cacheGet({ videoId: "v1", targetLang: "fa", model: null });
   assert.equal(latest.model, "m2");
   await sleepMs(5);
@@ -453,14 +524,14 @@ test("IndexedDB cache stores, touches, selects latest, evicts LRU and clears ent
 
   // LRU: touching m1 makes m2 the oldest; adding m3 over a 2-entry cap evicts m2.
   await sleepMs(5);
-  await Cache.cachePut({ videoId: "v1", targetLang: "fa", model: "m3", cues, translations }, { maxEntries: 2 });
+  await Cache.cachePut({ videoId: "v1", targetLang: "fa", model: "m3", cues, translations, statuses }, { maxEntries: 2 });
   assert.equal(await Cache.cacheGet({ videoId: "v1", targetLang: "fa", model: "m2" }), null);
   assert.ok(await Cache.cacheGet({ videoId: "v1", targetLang: "fa", model: "m1" }));
   assert.ok(await Cache.cacheGet({ videoId: "v1", targetLang: "fa", model: "m3" }));
 
   // Oversized entries are skipped instead of breaking the cache.
   const skipped = await Cache.cachePut(
-    { videoId: "big", targetLang: "fa", model: "m1", cues, translations },
+    { videoId: "big", targetLang: "fa", model: "m1", cues, translations, statuses },
     { maxBytes: 10 }
   );
   assert.equal(skipped.stored, false);
@@ -469,6 +540,37 @@ test("IndexedDB cache stores, touches, selects latest, evicts LRU and clears ent
   const cleared = await Cache.cacheClear();
   assert.equal(cleared, 2);
   assert.equal(await Cache.cacheGet({ videoId: "v1", targetLang: "fa", model: "m1" }), null);
+});
+
+test("IndexedDB cache persists explicit failed cue status without marking it complete", async () => {
+  await Cache.cacheClear();
+  const cues = [
+    { id: 1, start: 0, end: 2, text: "hello" },
+    { id: 2, start: 2, end: 4, text: "world" },
+  ];
+  const put = await Cache.cachePut({
+    videoId: "partial",
+    targetLang: "fa",
+    model: "m1",
+    cues,
+    translations: { 1: "سلام", 2: "جهان" },
+    statuses: { 1: "ok", 2: "failed" },
+  });
+  assert.equal(put.stored, true);
+  const hit = await Cache.cacheGet({ videoId: "partial", targetLang: "fa", model: "m1" });
+  assert.ok(hit);
+  assert.equal(hit.complete, false);
+  assert.equal(hit.statuses["1"], "ok");
+  assert.equal(hit.statuses["2"], "failed");
+  assert.equal(hit.translations["1"], "سلام");
+  assert.equal(Object.prototype.hasOwnProperty.call(hit.translations, "2"), false);
+  assert.equal(Cache.isCacheEntryComplete(hit), false);
+  const merged = Cache.mergeCachedTranslations(cues, hit);
+  assert.equal(merged.map.get(1), "سلام");
+  assert.equal(merged.map.has(2), false);
+  assert.equal(merged.complete, false);
+  assert.equal(merged.failedIds.has(2), true);
+  await Cache.cacheClear();
 });
 
 // ---------------------------------------------------------------- cleanup bag
@@ -660,6 +762,9 @@ test("content, background and popup wire Stage 6 performance features", () => {
   assert.ok(content.includes("cacheSaveChain"));
   assert.ok(content.includes('type: "cacheGet"'));
   assert.ok(content.includes('type: "cachePut"'));
+  assert.ok(content.includes("failedCueIds"));
+  assert.match(content, /maxAttempts:\s*1/);
+  assert.ok(content.includes("statuses"));
   assert.ok(content.includes("ytstTranslateModel"));
   assert.ok(!content.includes('setInterval(onUrlMaybeChanged'));
   assert.ok(!content.includes('window.addEventListener("message"'));
@@ -671,6 +776,7 @@ test("content, background and popup wire Stage 6 performance features", () => {
   assert.ok(background.includes('message.type === "cacheGet"'));
   assert.ok(background.includes('message.type === "cachePut"'));
   assert.ok(background.includes('message.type === "cacheClear"'));
+  assert.ok(background.includes("statuses: message.statuses"));
   assert.ok(background.includes("inFlightTranslations.run"));
 
   const popupHtml = fs.readFileSync(path.join(ROOT, "popup.html"), "utf8");

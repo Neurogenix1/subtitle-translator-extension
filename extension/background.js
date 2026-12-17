@@ -291,6 +291,7 @@ async function cachePutMessage(message) {
       version: message.version || TranslationCache.CACHE_VERSION,
       cues: message.cues,
       translations: message.translations,
+      statuses: message.statuses,
       sourceKind: message.sourceKind,
       captionMeta: message.captionMeta,
     });

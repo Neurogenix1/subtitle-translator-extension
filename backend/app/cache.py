@@ -15,8 +15,9 @@ from .errors import normalize_code, warning_message
 _SAFE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 # Bumped when the translation pipeline/prompt changes in a way that makes old
-# translations unsuitable (e.g. Stage 3 ASR cleanup and Persian readability).
-TRANSLATION_CACHE_VERSION = 2
+# translations unsuitable (e.g. Stage 3 ASR cleanup and Persian readability, and
+# Stage A1 explicit per-cue ok/failed cache status).
+TRANSLATION_CACHE_VERSION = 3
 
 
 def _safe(part: str) -> str:

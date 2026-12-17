@@ -596,8 +596,9 @@
     const verb = String(method || "GET").toUpperCase();
     if (verb === "GET" || verb === "HEAD") return true;
     const cleanPath = String(path || "").split("?")[0].replace(/\/+$/, "");
-    if (verb === "POST" && (cleanPath === "/translate-cues" || cleanPath === "/captions")) return true;
-    // Starting/resuming a generation job is side-effectful; only retry it on an explicit click.
+    if (verb === "POST" && cleanPath === "/captions") return true;
+    // /translate-cues already retries inside the backend with a strict attempt
+    // budget, and generation jobs are side-effectful; only retry on explicit action.
     return false;
   }
 

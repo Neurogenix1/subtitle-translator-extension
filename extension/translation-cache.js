@@ -12,7 +12,7 @@
 })(typeof globalThis !== "undefined" ? globalThis : this, function buildTranslationCache() {
   "use strict";
 
-  const CACHE_VERSION = 1;
+  const CACHE_VERSION = 2;
   const CACHE_DB_NAME = "ytst-translation-cache";
   const CACHE_DB_VERSION = 1;
   const CACHE_STORE_NAME = "translations";
@@ -104,12 +104,46 @@
     return Object.prototype.hasOwnProperty.call(translations, String(id));
   }
 
+  function normalizeStatus(value) {
+    return value === "ok" ? "ok" : "failed";
+  }
+
+  function normalizeStatuses(rawStatuses, cues, translations) {
+    const statuses = {};
+    const raw = rawStatuses && typeof rawStatuses === "object" ? rawStatuses : {};
+    const safeTranslations = translations && typeof translations === "object" ? translations : {};
+    for (const cue of normalizeCues(cues)) {
+      const key = String(cue.id);
+      statuses[key] =
+        normalizeStatus(raw[key]) === "ok" && hasTranslation(safeTranslations, cue.id) ? "ok" : "failed";
+    }
+    return statuses;
+  }
+
+  function normalizeEntryContent(rawCues, rawTranslations, rawStatuses) {
+    const cues = normalizeCues(rawCues);
+    const sourceTranslations = normalizeTranslations(rawTranslations);
+    const statuses = normalizeStatuses(rawStatuses, cues, sourceTranslations);
+    const translations = {};
+    for (const cue of cues) {
+      const key = String(cue.id);
+      if (statuses[key] === "ok") translations[key] = sourceTranslations[key];
+    }
+    return { cues, translations, statuses };
+  }
+
   function isCacheEntryComplete(entry) {
     if (!entry || typeof entry !== "object") return false;
     const cues = Array.isArray(entry.cues) ? entry.cues : [];
     if (!cues.length) return false;
     const translations = entry.translations && typeof entry.translations === "object" ? entry.translations : {};
-    return cues.every((cue) => cue && hasTranslation(translations, cue.id));
+    const statuses = entry.statuses && typeof entry.statuses === "object" ? entry.statuses : {};
+    return cues.every(
+      (cue) =>
+        cue &&
+        statuses[String(cue.id)] === "ok" &&
+        hasTranslation(translations, cue.id)
+    );
   }
 
   function normalizeCaptionMeta(raw) {
@@ -131,8 +165,7 @@
       : CACHE_VERSION;
     const model = normalizeModel(raw.model);
     if (!videoId || !targetLang) return null;
-    const cues = normalizeCues(raw.cues);
-    const translations = normalizeTranslations(raw.translations);
+    const { cues, translations, statuses } = normalizeEntryContent(raw.cues, raw.translations, raw.statuses);
     const entry = {
       key: buildCacheKey({ videoId, targetLang, model, version }),
       version,
@@ -141,6 +174,7 @@
       model,
       cues,
       translations,
+      statuses,
       sourceKind: raw.sourceKind ? String(raw.sourceKind) : null,
       captionMeta: normalizeCaptionMeta(raw.captionMeta),
       updatedAt: Number.isFinite(Number(raw.updatedAt)) ? Number(raw.updatedAt) : 0,
@@ -162,8 +196,7 @@
       : CACHE_VERSION;
     const key = buildCacheKey({ videoId, targetLang, model, version });
     if (!key) return null;
-    const cues = normalizeCues(input.cues);
-    const translations = normalizeTranslations(input.translations);
+    const { cues, translations, statuses } = normalizeEntryContent(input.cues, input.translations, input.statuses);
     const stamp = Number.isFinite(Number(now)) ? Number(now) : Date.now();
     const record = {
       key,
@@ -173,6 +206,7 @@
       model,
       cues,
       translations,
+      statuses,
       sourceKind: input.sourceKind ? String(input.sourceKind) : null,
       captionMeta: normalizeCaptionMeta(input.captionMeta),
       updatedAt: Number.isFinite(Number(input.updatedAt)) ? Number(input.updatedAt) : stamp,
@@ -255,6 +289,7 @@
     const cues = Array.isArray(sourceCues) ? sourceCues : [];
     const entry = cachedEntry && typeof cachedEntry === "object" ? cachedEntry : null;
     const map = new Map();
+    const failedIds = new Set();
     let matched = 0;
     if (entry) {
       const cachedCues = new Map();
@@ -262,12 +297,19 @@
         if (cue && Number.isInteger(Number(cue.id))) cachedCues.set(Number(cue.id), cue);
       }
       const translations = entry.translations && typeof entry.translations === "object" ? entry.translations : {};
+      const statuses = entry.statuses && typeof entry.statuses === "object" ? entry.statuses : {};
       for (const cue of cues) {
         if (!cue || typeof cue !== "object") continue;
-        const cacheCue = cachedCues.get(Number(cue.id));
+        const id = Number(cue.id);
+        if (!Number.isInteger(id) || id <= 0) continue;
+        const cacheCue = cachedCues.get(id);
         if (!cacheCue || String(cacheCue.text) !== String(cue.text)) continue;
-        if (!hasTranslation(translations, cue.id)) continue;
-        map.set(Number(cue.id), String(translations[String(cue.id)] == null ? "" : translations[String(cue.id)]));
+        const key = String(id);
+        if (statuses[key] !== "ok" || !hasTranslation(translations, id)) {
+          failedIds.add(id);
+          continue;
+        }
+        map.set(id, String(translations[key] == null ? "" : translations[key]));
         matched += 1;
       }
     }
@@ -275,6 +317,7 @@
       map,
       matched,
       complete: cues.length > 0 && matched === cues.length,
+      failedIds,
     };
   }
 
@@ -431,6 +474,7 @@
     normalizeCachedEntry,
     normalizeCues,
     normalizeTranslations,
+    normalizeStatuses,
     isCacheEntryComplete,
     selectCachedEntry,
     planCacheEviction,
