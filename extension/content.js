@@ -23,6 +23,7 @@
     resolveSubtitlePlacement,
     computeDraggedSubtitlePosition,
   } = Controls;
+  const Performance = globalThis.YTSTPerformance;
 
   const LANGUAGES = {
     fa: { label: "Persian (Farsi)", rtl: true },
@@ -371,7 +372,6 @@
     classifyYouTubePage,
   } = globalThis.YTSTPlayerLayout;
   const Errors = globalThis.YTSTErrors;
-  const Performance = globalThis.YTSTPerformance;
   const CacheApi = globalThis.YTSTTranslationCache;
   const UrlPolicy = globalThis.YTSTUrlPolicy;
   const {
@@ -394,6 +394,10 @@
 
   const CAPTURE_SOURCE = "ytst-caption-hook";
   const CONTENT_SOURCE = "ytst-caption-content";
+  // The player's own timedtext request can be delayed on a slow connection;
+  // keep waiting long enough before falling back, and still recover if it
+  // arrives later (see maybeRecoverFromLateCaption).
+  const HOOK_CAPTION_WAIT_MS = 15000;
   const MAX_CAPTURED_TRACKS = UrlPolicy.MAX_CAPTURED_TRACKS;
   const capturedTimedtext = [];
   let capturedTimedtextBytes = 0;
@@ -475,7 +479,7 @@
       videoId: state.videoId,
       maxTextBytes: UrlPolicy.MAX_CAPTURED_TEXT_BYTES,
     });
-    if (!normalized) return;
+    if (!normalized) return false;
     const existing = capturedTimedtext.findIndex((item) => item.url === normalized.url);
     let replacedBytes = 0;
     if (existing >= 0) {
@@ -510,6 +514,17 @@
       if (!removed) break;
       capturedTimedtextBytes = Math.max(0, capturedTimedtextBytes - (removed.bytes || 0));
     }
+    return cues.length > 0;
+  }
+
+  function maybeRecoverFromLateCaption() {
+    if (state.contextInvalidated || !state.settings.enabled || !state.videoId) return;
+    if (state.mode !== "error") return;
+    const errorCode = state.lastError && state.lastError.code;
+    const noticeCode = state.noticeState && state.noticeState.code;
+    if (errorCode !== "captions_unreadable" && noticeCode !== "captions_unreadable") return;
+    diag("late caption capture recovered", { videoId: state.videoId });
+    startForCurrentPage().catch(() => {});
   }
 
   function ensureHookChannel(timeoutMs = 1500) {
@@ -564,7 +579,7 @@
     }
     if (!UrlPolicy.isValidHookChannel(hookChannel) || data.channel !== hookChannel) return;
     if (data.type === "timedtext" && data.entry) {
-      handleCapturedTimedtext(data.entry, data.replay);
+      if (handleCapturedTimedtext(data.entry, data.replay)) maybeRecoverFromLateCaption();
       return;
     }
     if (!data.requestId) return;
@@ -801,7 +816,7 @@
         diagWarn("CC button not found", { waitedMs: 3000 });
       }
 
-      const deadline = Date.now() + 8000;
+      const deadline = Date.now() + HOOK_CAPTION_WAIT_MS;
       while (Date.now() < deadline && !isStale(gen)) {
         found = findCapturedCaption(tracks, preferred);
         if (found) break;
