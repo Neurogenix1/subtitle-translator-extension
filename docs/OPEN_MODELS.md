@@ -4,27 +4,27 @@
 
 ## Principle
 
-This project **connects to models; it does not ship, bundle, pin or silently download them**. You choose a model and run it wherever you want: an OpenAI-compatible endpoint (Ollama, LM Studio, llama.cpp server, or a hosted service such as Hugging Face) or a local faster-whisper model folder. Configuration lives in `backend/.env`; model names are never hardcoded defaults in the backend.
+This project **connects to models; it does not ship, bundle, pin or silently download them**. You choose a model and run it wherever you want: an OpenAI-compatible endpoint (for example OpenAI, OpenRouter, GapGPT, Hugging Face Inference Providers, Ollama, LM Studio, or llama.cpp server) or a local faster-whisper model folder. Configuration lives in ackend/.env; model names are never hardcoded defaults in the backend.
 
-Run `scripts/check_model.py` after changing models. It verifies the configured backends and never downloads a model.
+Run scripts/check_model.py after changing models. It verifies the configured backends and never downloads a model.
 
 ## Privacy: hosted vs local
 
 | Setup | What leaves your machine |
 | --- | --- |
-| **Hosted translation endpoint** (for example Hugging Face Inference Providers or GapGPT) | The subtitle cue text sent for translation, plus normal request metadata and your API key, go to that provider. Its privacy policy applies. |
+| **Hosted translation endpoint** (for example OpenAI, OpenRouter, GapGPT, or Hugging Face Inference Providers) | The subtitle cue text sent for translation, plus normal request metadata and your API key, go to that provider. Its privacy policy applies. |
 | **Hosted speech-to-text endpoint** | The downloaded audio chunks go to that provider. |
 | **Local translation endpoint** (Ollama, LM Studio, llama.cpp server on loopback) | Subtitle text stays on your machine. Only YouTube traffic (captions, audio download) goes to YouTube. |
-| **Local faster-whisper** (`WHISPER_MODEL` pointing at a local folder) | Audio stays on your machine. |
-| **Optional model download** (`ALLOW_MODEL_DOWNLOAD=true`) | The model files are fetched from Hugging Face once; your audio and subtitles are still processed locally. |
+| **Local faster-whisper** (WHISPER_MODEL pointing at a local folder) | Audio stays on your machine. |
+| **Optional model download** (ALLOW_MODEL_DOWNLOAD=true) | The model files are fetched from Hugging Face once; your audio and subtitles are still processed locally. |
 
 Mixing is allowed: a local translator with hosted STT, or the reverse. Each role uses its own settings. The backend itself has no telemetry and listens on loopback only. See [PRIVACY.md](../PRIVACY.md).
 
 ## Connecting endpoints
 
-The shared `GAPGPT_BASE_URL` / `GAPGPT_API_KEY` values are a fallback for both roles. Override one role with `TRANSLATE_*` or `STT_*`:
+Configure the translation and speech-to-text roles independently with TRANSLATE_* and STT_*. Each role has its own base URL, API key, and model; you can mix providers. For backward compatibility, older configurations that set shared GAPGPT_BASE_URL / GAPGPT_API_KEY values still work as a fallback when a role's own variables are empty.
 
-```dotenv
+`dotenv
 # Translation role
 TRANSLATE_BASE_URL=
 TRANSLATE_API_KEY=
@@ -40,9 +40,55 @@ WHISPER_MODEL=
 WHISPER_DEVICE=auto
 WHISPER_COMPUTE_TYPE=default
 ALLOW_MODEL_DOWNLOAD=false
-```
+`
 
-Loopback URLs (`127.0.0.1`, `localhost`, `::1`) are allowed without an API key. Hosted URLs require a key. Restart the backend after editing `.env`, then run `uv run python scripts/check_model.py` from `backend/`.
+Loopback URLs (127.0.0.1, localhost, ::1) are allowed without an API key. Hosted URLs require a key. No provider URL is hardcoded as a default: set the base URL explicitly for your chosen provider. Restart the backend after editing .env, then run uv run python scripts/check_model.py from ackend/.
+
+### OpenAI (hosted example)
+
+Use your OpenAI API key and the model ids available to your account:
+
+`dotenv
+# backend/.env
+TRANSLATE_BASE_URL=https://api.openai.com/v1
+TRANSLATE_API_KEY=your_openai_api_key
+TRANSLATE_MODEL=gpt-4o-mini
+
+STT_BASE_URL=https://api.openai.com/v1
+STT_API_KEY=your_openai_api_key
+STT_MODEL=whisper-1
+`
+
+### OpenRouter (hosted translation example)
+
+OpenRouter provides an OpenAI-compatible chat API. Use the base URL and a model id from its catalogue, and pair it with local faster-whisper or any hosted STT endpoint:
+
+`dotenv
+# backend/.env
+TRANSLATE_BASE_URL=https://openrouter.ai/api/v1
+TRANSLATE_API_KEY=your_openrouter_api_key
+TRANSLATE_MODEL=openai/gpt-4o-mini
+
+# Speech-to-text: either local faster-whisper (WHISPER_MODEL below) or a hosted STT endpoint, for example:
+# STT_BASE_URL=https://api.openai.com/v1
+# STT_API_KEY=your_stt_api_key
+# STT_MODEL=whisper-1
+`
+
+### GapGPT (hosted example)
+
+GapGPT is one hosted option among others; use the base URL and model ids from your GapGPT account:
+
+`dotenv
+# backend/.env
+TRANSLATE_BASE_URL=https://api.gapgpt.ir/v1
+TRANSLATE_API_KEY=your_gapgpt_api_key
+TRANSLATE_MODEL=your_gapgpt_translate_model
+
+STT_BASE_URL=https://api.gapgpt.ir/v1
+STT_API_KEY=your_gapgpt_api_key
+STT_MODEL=your_gapgpt_stt_model
+`
 
 ### Ollama (local translation)
 

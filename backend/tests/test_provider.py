@@ -61,7 +61,9 @@ def test_chat_error_mapping_and_no_key_leak(settings, upstream, expected_status,
     assert "test-secret-key" not in err.message
     assert "test-secret-key" not in str(err)
     if upstream in (401, 403):
-        assert "GAPGPT_API_KEY" in err.message
+        assert "TRANSLATE_API_KEY" in err.message
+
+    assert "GAPGPT_API_KEY" not in err.message
 
 
 def test_missing_key_is_not_configured(tmp_path):
@@ -80,7 +82,32 @@ def test_missing_key_is_not_configured(tmp_path):
         asyncio.run(run())
     assert exc_info.value.status_code == 503
     assert exc_info.value.code == "not_configured"
-    assert "GAPGPT_API_KEY" in exc_info.value.message
+    assert "TRANSLATE_API_KEY" in exc_info.value.message
+    assert "GAPGPT_API_KEY" not in exc_info.value.message
+
+
+def test_missing_endpoint_is_not_configured(tmp_path):
+    from app.config import Settings
+
+    settings = Settings(
+        api_key="test-key",
+        translate_model="m",
+        stt_model="s",
+        cache_dir=tmp_path / "cache",
+    )
+
+    async def run():
+        client = ProviderClient(settings)
+        try:
+            await client.chat([{"role": "user", "content": "hi"}], max_tokens=10)
+        finally:
+            await client.aclose()
+
+    with pytest.raises(ProviderError) as exc_info:
+        asyncio.run(run())
+    assert exc_info.value.status_code == 503
+    assert exc_info.value.code == "not_configured"
+    assert "TRANSLATE_BASE_URL" in exc_info.value.message
 
 
 def test_provider_unreachable(settings):

@@ -78,8 +78,10 @@ def test_error_catalogue_shared_messages_aliases_and_actions():
     assert normalize_code("job_not_found") == "job_lost"
     assert normalize_code("bad_model_output") == "translation_format_error"
     assert normalize_code("") == "internal_error"
-    assert "GAPGPT_API_KEY" in message("not_configured")
-    assert "GAPGPT_API_KEY" in action("provider_auth")
+    assert "TRANSLATE_API_KEY" in message("not_configured")
+    assert "TRANSLATE_API_KEY" in action("provider_auth")
+    assert "STT_API_KEY" in action("provider_auth")
+    assert "GAPGPT_API_KEY" not in message("not_configured")
     assert "backend" in message("job_not_found").lower()
     assert "TRANSLATE_MODEL" in message("model_not_found")
     assert "STT_MODEL" in message("model_not_found")

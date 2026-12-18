@@ -105,7 +105,7 @@ def test_translate_cues_translates_then_serves_from_cache(api):
 
 def test_translate_cues_maps_provider_errors(api):
     client, _app, _settings = api
-    FakeProvider.responses = [ProviderError(401, "provider_auth", "GapGPT rejected the API key (HTTP 401).")]
+    FakeProvider.responses = [ProviderError(401, "provider_auth", "Provider rejected the API key (HTTP 401).")]
     resp = client.post("/translate-cues", json={"video_id": "dQw4w9WgXcQ", "target_lang": "fa", "cues": CUE_BATCH})
     assert resp.status_code == 401
     assert resp.json()["detail"]["code"] == "provider_auth"
@@ -268,7 +268,7 @@ def test_config_endpoint_reports_version_and_max_video_minutes(api):
     resp = client.get("/config")
     assert resp.status_code == 200
     assert resp.json() == {
-        "app_version": "0.3.0",
+        "app_version": "0.4.0-beta",
         "max_video_minutes": settings.max_video_minutes,
     }
 

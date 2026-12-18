@@ -2,6 +2,8 @@
 set -eu
 PORT=8000
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+YTST_PID_FILE="$ROOT/backend/.backend.pid"
+export YTST_PID_FILE
 
 if ! command -v uv >/dev/null 2>&1; then
   echo "[ytst] uv was not found on PATH. Install uv first: https://docs.astral.sh/uv/" >&2
@@ -32,4 +34,4 @@ if ! uv run python -m app.pairing; then
   exit 1
 fi
 echo "[ytst] Starting backend on http://127.0.0.1:$PORT ..."
-exec uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
+exec uv run python "$ROOT/scripts/backend_ctl.py" start

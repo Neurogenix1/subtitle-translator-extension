@@ -1,4 +1,4 @@
-"""OpenAI-compatible GapGPT client with safe error mapping. The API key is never logged."""
+"""OpenAI-compatible provider client with safe error mapping. The API key is never logged."""
 
 from __future__ import annotations
 
@@ -16,9 +16,12 @@ from .security import redact_text
 logger = logging.getLogger("ytst.provider")
 
 _MISSING_KEY = (
-    "No API key is configured for {role}. Set TRANSLATE_API_KEY / STT_API_KEY "
-    "(or the shared GAPGPT_API_KEY) in backend/.env and restart the backend. "
+    "No API key is configured. Set {role} in backend/.env and restart the backend. "
     "A loopback endpoint such as Ollama, LM Studio or llama.cpp server does not need a key."
+)
+_MISSING_ENDPOINT = (
+    "No endpoint is configured. Set {role} in backend/.env and restart the backend. "
+    "Run `uv run python scripts/check_model.py` to verify the setup without downloading anything."
 )
 _MISSING_MODEL = (
     "{name} is not set in backend/.env. Set a model name for your OpenAI-compatible endpoint, "
@@ -133,7 +136,7 @@ class ProviderClient:
 
     def __init__(self, settings: Settings):
         self.settings = settings
-        # GapGPT is reachable directly; don't let a VPN/system proxy env break it.
+        # Provider calls are direct; don't let a VPN/system proxy env break them.
         self._client = httpx.AsyncClient(
             timeout=httpx.Timeout(120.0, connect=10.0),
             trust_env=False,
@@ -157,17 +160,17 @@ class ProviderClient:
 
     def _headers(self, role: str = "translate") -> dict[str, str]:
         key = self._key(role)
+        endpoint = self._endpoint(role)
+        setting = "STT_API_KEY" if role == "stt" else "TRANSLATE_API_KEY"
+        endpoint_setting = "STT_BASE_URL" if role == "stt" else "TRANSLATE_BASE_URL"
+        if not key and not is_local_endpoint(endpoint):
+            raise ProviderError(503, "not_configured", _MISSING_KEY.format(role=setting))
+        if not endpoint:
+            raise ProviderError(503, "not_configured", _MISSING_ENDPOINT.format(role=endpoint_setting))
         if key:
             return {"Authorization": f"Bearer {key}"}
         # Ollama, LM Studio and llama.cpp server accept requests without a key.
-        if is_local_endpoint(self._endpoint(role)):
-            return {}
-        setting = "STT_API_KEY" if role == "stt" else "TRANSLATE_API_KEY"
-        raise ProviderError(
-            503,
-            "not_configured",
-            _MISSING_KEY.format(role=setting),
-        )
+        return {}
 
     async def _request(self, method: str, path: str, *, role: str, model_setting: str, **kwargs: Any) -> httpx.Response:
         headers = self._headers(role)
@@ -265,4 +268,4 @@ class ProviderClient:
             if not isinstance(payload, dict):
                 payload = {"text": str(payload)}
             return payload
-        raise ProviderError(502, "provider_error", "GapGPT transcription failed.")  # pragma: no cover
+        raise ProviderError(502, "provider_error", "Provider transcription failed.")  # pragma: no cover

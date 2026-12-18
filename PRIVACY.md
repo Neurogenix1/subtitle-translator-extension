@@ -4,10 +4,10 @@ This project is a local Chrome extension plus a loopback-only Python backend (`1
 
 ## Hosted services
 
-If you use an OpenAI-compatible service such as Hugging Face Inference Providers, GapGPT or another hosted provider:
+If you use an OpenAI-compatible service such as OpenAI, OpenRouter, GapGPT, Hugging Face Inference Providers or another hosted provider:
 
-- **Translation:** subtitle cue text (including context cues and your optional glossary) is sent to the configured `TRANSLATE_BASE_URL` (or shared `GAPGPT_BASE_URL`) with your API key.
-- **Speech-to-text:** downloaded audio chunks are sent to the configured `STT_BASE_URL` (or shared `GAPGPT_BASE_URL`) with your API key.
+- **Translation:** subtitle cue text (including context cues and your optional glossary) is sent to the configured `TRANSLATE_BASE_URL` with your `TRANSLATE_API_KEY`. (Older setups using the legacy shared `GAPGPT_BASE_URL` / `GAPGPT_API_KEY` fallback keep working.)
+- **Speech-to-text:** downloaded audio chunks are sent to the configured `STT_BASE_URL` with your `STT_API_KEY` (or the legacy shared fallback).
 - The hosted provider receives that text/audio and normal request metadata (such as IP address and timestamps). Its own privacy policy and retention rules apply. Read them before using a hosted model.
 - API keys stay in `backend/.env` (gitignored, never sent to the extension) and are redacted from logs and error messages.
 
@@ -29,6 +29,7 @@ You can mix local and hosted roles (for example, local translation with hosted S
 - `backend/cache/generated_chunks/` - resumable STT chunk results.
 - `backend/.env` - provider settings and API keys (gitignored).
 - `backend/.pairing-token` - local pairing token (gitignored).
+- `backend/.backend.pid` - PID file for the running local backend started by the start scripts (gitignored; removed on exit or stop).
 - Optional `YTDLP_COOKIE_FILE` or `backend/cookies.txt` - YouTube cookies, if you create them (gitignored; prefer a secondary account and delete when unused).
 - Extension browser storage - settings, pairing token, playback offset and the extension's IndexedDB translation cache.
 

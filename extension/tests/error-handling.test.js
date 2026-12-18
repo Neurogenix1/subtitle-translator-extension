@@ -69,7 +69,9 @@ test("catalogue actions encode the required recovery guidance", () => {
   assert.match(backend, /cd backend/);
   assert.match(backend, /uv run uvicorn app\.main:app --host 127\.0\.0\.1 --port 8000/);
   assert.match(catalogue.entries.extension_context_invalidated.action.en, /Reload this tab/i);
-  assert.match(catalogue.entries.provider_auth.message.en, /GAPGPT_API_KEY/);
+  assert.match(catalogue.entries.provider_auth.message.en, /TRANSLATE_API_KEY/);
+  assert.match(catalogue.entries.provider_auth.message.en, /STT_API_KEY/);
+  assert.doesNotMatch(catalogue.entries.provider_auth.message.en, /GAPGPT_API_KEY/);
   assert.match(catalogue.entries.provider_auth.action.en, /backend\/\.env/);
   assert.match(catalogue.entries.model_not_found.message.en, /TRANSLATE_MODEL/);
   assert.match(catalogue.entries.model_not_found.message.en, /STT_MODEL/);
@@ -388,17 +390,24 @@ test("redaction removes secrets, credentials and URL query tokens", () => {
   const raw = [
     "Authorization: Bearer abc.def.ghi",
     "proxy http://alice:hunter2@proxy.example:8080",
-    "GAPGPT_API_KEY=sk-1234567890abcdef",
+    "TRANSLATE_API_KEY=sk-1234567890abcdef",
+    "STT_API_KEY=sk-sttkey1234567890",
+    "WHISPER_MODEL_PATH=whisper-secret-path-value",
+    "GAPGPT_API_KEY=sk-legacy1234567890abcdef",
     "https://www.youtube.com/api/timedtext?v=dQw4w9WgXcQ&pot=SECRETPOT&signature=SIG123&expire=999",
     "failed with key AIzaSyA1234567890abcdef",
     "YTDLP_PROXY=http://user:pass@host:1234",
   ].join("\n");
   const redacted = Errors.redactString(raw);
-  for (const secret of ["abc.def.ghi", "alice", "hunter2", "sk-1234567890abcdef", "SECRETPOT", "SIG123", "AIzaSyA1234567890abcdef", "user:pass"]) {
+  for (const secret of ["abc.def.ghi", "alice", "hunter2", "sk-1234567890abcdef", "sk-sttkey1234567890", "sk-legacy1234567890abcdef", "SECRETPOT", "SIG123", "AIzaSyA1234567890abcdef", "user:pass"]) {
     assert.ok(!redacted.includes(secret), `secret leaked: ${secret}`);
   }
   assert.match(redacted, /<redacted>/);
   assert.match(redacted, /v=dQw4w9WgXcQ/);
+  for (const key of ["translate_api_key", "stt_api_key"]) {
+    const value = Errors.redactValue({ [key]: "secret-key" });
+    assert.equal(value[key], "<redacted>");
+  }
 
   const value = Errors.redactValue({
     api_key: "secret-key",
@@ -456,7 +465,7 @@ test("buildDiagnostics returns non-sensitive redacted report with versions and h
     backendBaseUrl: "http://127.0.0.1:8000",
     config: { app_version: "0.2.0", max_video_minutes: 120 },
     health: { ok: true, has_api_key: true, translate_model: "t", stt_model: "s", ready: true },
-    error: { code: "provider_auth", status: 401, message: "GAPGPT_API_KEY=sk-secret123456789 failed" },
+    error: { code: "provider_auth", status: 401, message: "TRANSLATE_API_KEY=sk-secret123456789 failed" },
     status: {
       videoId: "dQw4w9WgXcQ",
       mode: "error",

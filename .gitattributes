@@ -1,0 +1,3 @@
+# Keep shell scripts LF and Windows batch files CRLF on every platform.
+*.sh text eol=lf
+*.bat text eol=crlf

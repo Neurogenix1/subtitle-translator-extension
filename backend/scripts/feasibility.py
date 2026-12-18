@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Quick feasibility check for YouTube Subtitle Translator.
 
-1. Reads GAPGPT_API_KEY from backend/.env, lists the provider's models, picks a
-   cheap/fast translation model and a speech-to-text model, and saves
-   TRANSLATE_MODEL / STT_MODEL back into backend/.env.
+1. Reads an OpenAI-compatible provider endpoint and key from backend/.env
+   (TRANSLATE_BASE_URL / TRANSLATE_API_KEY, or legacy GAPGPT_*), lists the
+   provider's models, picks a cheap/fast translation model and a speech-to-text
+   model, and saves TRANSLATE_MODEL / STT_MODEL back into backend/.env.
 2. Checks that caption cues can be fetched for a sample YouTube video URL.
 
 Run from backend/:  uv run python scripts/feasibility.py
@@ -23,7 +24,6 @@ from pathlib import Path
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 ENV_PATH = BACKEND_DIR / ".env"
-DEFAULT_BASE_URL = "https://api.gapgpt.ir/v1"
 DEFAULT_SAMPLE = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
 UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -87,7 +87,7 @@ def http_json(url: str, api_key: str, timeout: int = 60) -> dict:
         except Exception:
             pass
         if exc.code in (401, 403):
-            raise RuntimeError("Provider rejected the API key (HTTP %s). Check GAPGPT_API_KEY in backend/.env." % exc.code) from None
+            raise RuntimeError("Provider rejected the API key (HTTP %s). Check TRANSLATE_API_KEY in backend/.env." % exc.code) from None
         raise RuntimeError(f"Provider request failed (HTTP {exc.code}): {detail}") from None
     except urllib.error.URLError as exc:
         raise RuntimeError(f"Could not reach provider: {exc.reason}") from None
@@ -418,14 +418,16 @@ def main() -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     env = read_env(ENV_PATH)
-    api_key = env.get("GAPGPT_API_KEY", "").strip()
-    base_url = env.get("GAPGPT_BASE_URL", DEFAULT_BASE_URL).strip() or DEFAULT_BASE_URL
+    api_key = (env.get("TRANSLATE_API_KEY") or env.get("GAPGPT_API_KEY") or "").strip()
+    base_url = (env.get("TRANSLATE_BASE_URL") or env.get("GAPGPT_BASE_URL") or "").strip().rstrip("/")
     sample = env.get("SAMPLE_VIDEO_URL") or os.environ.get("SAMPLE_VIDEO_URL") or DEFAULT_SAMPLE
 
     provider_ok = False
-    print("== GapGPT model discovery ==")
+    print("== Model discovery ==")
     if not api_key:
-        print("SKIPPED: GAPGPT_API_KEY is empty in backend/.env. Add your key there and re-run.")
+        print("SKIPPED: TRANSLATE_API_KEY is empty in backend/.env. Add your key there and re-run.")
+    elif not base_url:
+        print("SKIPPED: TRANSLATE_BASE_URL is empty in backend/.env. Set your provider's base URL and re-run.")
     else:
         print(f"GET {base_url}/models (key loaded from backend/.env: {len(api_key)} chars)")
         try:
@@ -447,8 +449,6 @@ def main() -> int:
             else:
                 print("WARNING: no speech-to-text model found in the model list.")
             if updates:
-                if not env.get("GAPGPT_BASE_URL"):
-                    updates["GAPGPT_BASE_URL"] = base_url
                 update_env(ENV_PATH, updates)
                 print("Saved model IDs to backend/.env")
             provider_ok = bool(translate_model and stt_model)

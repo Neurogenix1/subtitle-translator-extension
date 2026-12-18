@@ -149,7 +149,8 @@ test("popup has a hidden Setup needed card with exact steps and localized keys",
   }
   assert.ok(html.includes("Copy-Item .env.example .env"));
   assert.ok(html.includes("cp .env.example .env"));
-  assert.ok(html.includes("GAPGPT_API_KEY=your_key_here"));
+  assert.ok(html.includes("TRANSLATE_API_KEY=your_key_here"));
+  assert.ok(!html.includes("GAPGPT_API_KEY=your_key_here"));
   assert.ok(html.includes("scripts/feasibility.py"));
 
   const script = fs.readFileSync(path.join(__dirname, "..", "popup.js"), "utf8");
@@ -168,7 +169,8 @@ test("popup has a hidden Setup needed card with exact steps and localized keys",
     assert.ok(POPUP_STRINGS[lang].statusStartBackendHint.includes("start.sh"));
     assert.ok(POPUP_STRINGS[lang].setupStepCopy.includes(".env.example"));
     assert.ok(POPUP_STRINGS[lang].setupStepCopy.includes(".env"));
-    assert.ok(POPUP_STRINGS[lang].setupStepKey.includes("GAPGPT_API_KEY"));
+    assert.ok(POPUP_STRINGS[lang].setupStepKey.includes("TRANSLATE_API_KEY"));
+    assert.ok(!POPUP_STRINGS[lang].setupStepKey.includes("GAPGPT_API_KEY"));
     assert.ok(POPUP_STRINGS[lang].setupModelsHint.includes("TRANSLATE_MODEL"));
     assert.ok(POPUP_STRINGS[lang].setupModelsHint.includes("STT_MODEL"));
   }
@@ -242,8 +244,6 @@ test("root start/stop scripts exist and use the exact backend command", () => {
   const startSh = read("start.sh");
   const stopSh = read("stop.sh");
 
-  assert.ok(startBat.includes("uv run uvicorn app.main:app --host 127.0.0.1 --port 8000"));
-  assert.ok(startSh.includes("uv run uvicorn app.main:app --host 127.0.0.1 --port 8000"));
   assert.match(startBat, /cd \/d "%~dp0backend"/i);
   assert.match(startSh, /cd "\$ROOT\/backend"/);
   assert.match(startBat, /findstr \/R \/C:":8000 \.\*LISTENING"/);
@@ -253,36 +253,60 @@ test("root start/stop scripts exist and use the exact backend command", () => {
   assert.match(startSh, /lsof|ss|netstat/);
   assert.match(startSh, /^#!\/usr\/bin\/env sh/m);
 
-  assert.match(stopBat, /netstat/i);
-  assert.match(stopBat, /taskkill \/F \/PID/i);
-  assert.match(stopBat, /:8000/);
-  assert.match(stopSh, /PORT=8000/);
-  assert.match(stopSh, /lsof/);
-  assert.match(stopSh, /kill -9/);
+  // Start scripts run the pairing CLI, then hand off to the PID-safe helper.
+  assert.ok(startBat.includes("uv run python -m app.pairing"));
+  assert.ok(startBat.includes("scripts\\backend_ctl.py"));
+  assert.ok(startBat.indexOf("uv run python -m app.pairing") < startBat.indexOf("backend_ctl.py"));
+  assert.match(startBat, /set "YTST_PID_FILE=%ROOT%backend\\\.backend\.pid"/);
+  assert.ok(startSh.includes("uv run python -m app.pairing"));
+  assert.ok(startSh.includes("$ROOT/scripts/backend_ctl.py"));
+  assert.ok(startSh.indexOf("uv run python -m app.pairing") < startSh.indexOf("backend_ctl.py"));
+  assert.ok(startSh.includes('YTST_PID_FILE="$ROOT/backend/.backend.pid"'));
+  assert.match(startBat, /findstr \/R \/C:":8000 \.\*LISTENING"/);
+  assert.match(startBat, /already in use/i);
+  assert.match(startBat, /exit \/b 1/i);
+  assert.match(startSh, /already in use/i);
+  assert.match(startSh, /lsof|ss|netstat/);
+  assert.match(startSh, /^#!\/usr\/bin\/env sh/m);
+
+  // Stop scripts delegate to the helper; it verifies PID + command line and
+  // refuses to kill an unrelated port-8000 listener.
+  assert.ok(stopBat.includes("scripts\\backend_ctl.py"));
+  assert.ok(stopBat.includes(" stop"));
+  assert.ok(stopBat.includes("%ROOT%backend\\.backend.pid"));
+  assert.ok(stopSh.includes("$ROOT/scripts/backend_ctl.py"));
+  assert.ok(stopSh.includes(" stop"));
+  assert.ok(stopSh.includes('YTST_PID_FILE="$ROOT/backend/.backend.pid"'));
   assert.match(stopSh, /^#!\/usr\/bin\/env sh/m);
+  const helper = read("scripts/backend_ctl.py");
+  for (const needle of [
+    "DEFAULT_PID_FILE = BACKEND_DIR / \".backend.pid\"",
+    'APP_TARGET = "app.main:app"',
+    'HOST = "127.0.0.1"',
+    "PORT = 8000",
+    "command_line_matches",
+    "list_listening_pids",
+    "taskkill",
+    "SIGTERM",
+    "SIGKILL",
+    "nothing stopped",
+  ]) {
+    assert.ok(helper.includes(needle), `backend_ctl.py missing ${needle}`);
+  }
+  assert.ok(helper.includes("--host") && helper.includes("--port"));
   assert.ok(startBat.includes("\r\n"), "start.bat should use CRLF line endings");
   assert.ok(stopBat.includes("\r\n"), "stop.bat should use CRLF line endings");
-
-  // Security Stage 2: both scripts print the pairing token before starting uvicorn.
-  for (const [name, text] of [
-    ["start.bat", startBat],
-    ["start.sh", startSh],
-  ]) {
-    assert.ok(text.includes("uv run python -m app.pairing"), `${name} should run the pairing CLI`);
-    assert.ok(
-      text.indexOf("uv run python -m app.pairing") <
-        text.indexOf("uv run uvicorn app.main:app --host 127.0.0.1 --port 8000"),
-      `${name} should print the pairing token before starting the backend`
-    );
-  }
   assert.equal(startSh.includes("\r\n"), false, "start.sh should use LF line endings");
+  assert.equal(stopSh.includes("\r\n"), false, "stop.sh should use LF line endings");
 
   const gitignore = read(".gitignore");
   assert.ok(gitignore.includes(".pairing-token"));
   assert.ok(gitignore.includes("backend/.pairing-token"));
+  assert.ok(gitignore.includes("backend/.backend.pid"));
 
   const readme = fs.readFileSync(path.join(root, "README.md"), "utf8");
   for (const name of ["start.bat", "start.sh", "stop.bat", "stop.sh"]) {
     assert.ok(readme.includes(name), `README.md should document ${name}`);
   }
+  assert.ok(fs.readFileSync(path.join(root, "docs", "USAGE.md"), "utf8").includes("scripts/backend_ctl.py"));
 });

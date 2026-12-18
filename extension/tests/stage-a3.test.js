@@ -900,12 +900,12 @@ test("popup clear-cache copy and README document extension + backend cache scope
   assert.match(popupHtml, /data-i18n="cacheHint"[^>]*>[^<]*backend/i);
   assert.match(popupHtml, /data-i18n="cacheHint"[^>]*>[^<]*extension/i);
 
-  const readme = fs.readFileSync(path.join(REPO, "README.md"), "utf8");
-  assert.ok(readme.includes("POST /cache/clear"));
-  assert.ok(readme.includes("generated_chunks"));
-  assert.match(readme, /currently \*\*3\*\*/);
-  assert.match(readme, /Clear cache[^\n]*backend/is);
-  assert.match(readme, /cleared counts/i);
-  assert.match(readme, /STT chunk/i);
+  const docs = fs.readFileSync(path.join(REPO, "docs", "USAGE.md"), "utf8");
+  assert.ok(docs.includes("POST /cache/clear"));
+  assert.ok(docs.includes("generated_chunks"));
+  assert.match(docs, /currently \*\*3\*\*/);
+  assert.match(docs, /Clear cache[^\n]*backend/is);
+  assert.match(docs, /cleared counts/i);
+  assert.match(docs, /STT chunk/i);
 });
 

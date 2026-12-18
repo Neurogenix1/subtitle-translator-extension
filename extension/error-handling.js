@@ -655,14 +655,14 @@
     text = text.replace(/\b(?:sk|pk|rk|gsk|ghp|gho|ghu|github_pat|xox[baprs]|AIza)[-_A-Za-z0-9]{8,}\b/g, "<redacted>");
     // KEY=value / KEY: value assignments for secret-looking names (plain or quoted JSON keys).
     text = text.replace(
-      /(["']?)\b((?:GAPGPT|OPENAI|ANTHROPIC|GOOGLE|YOUTUBE|GEMINI)_?(?:API_KEY|TOKEN|SECRET|COOKIE_FILE)|API_KEY|ACCESS_TOKEN|REFRESH_TOKEN|AUTH_TOKEN|PAIRING_?TOKEN(?:_FILE)?|PASSWORD|PASSWD|SECRET|AUTHORIZATION|COOKIE|SET_COOKIE|YTDLP_PROXY|HTTPS_PROXY|HTTP_PROXY|YTDLP_COOKIE_FILE|YTDLP_COOKIES_FROM_BROWSER)\b\1\s*([=:])\s*("[^"]*"|'[^']*'|[^\s,;}]+)/gi,
+      /(["']?)\b((?:GAPGPT|TRANSLATE|STT|WHISPER|OPENAI|ANTHROPIC|GOOGLE|YOUTUBE|GEMINI)_?(?:API_KEY|TOKEN|SECRET|COOKIE_FILE)|API_KEY|ACCESS_TOKEN|REFRESH_TOKEN|AUTH_TOKEN|PAIRING_?TOKEN(?:_FILE)?|PASSWORD|PASSWD|SECRET|AUTHORIZATION|COOKIE|SET_COOKIE|YTDLP_PROXY|HTTPS_PROXY|HTTP_PROXY|YTDLP_COOKIE_FILE|YTDLP_COOKIES_FROM_BROWSER)\b\1\s*([=:])\s*("[^"]*"|'[^']*'|[^\s,;}]+)/gi,
       (_match, quote, key, sep) => `${quote}${key}${quote}${sep}<redacted>`
     );
     return text;
   }
 
   const SENSITIVE_KEY_RE =
-    /^(?:api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|pairing[_-]?token|pairingToken|token|secret|client[_-]?secret|password|passwd|pwd|cookie|cookies|authorization|proxy|ytdlp[_-]?proxy|https?[_-]?proxy|credentials?|session|sessionid)$/i;
+    /^(?:api[_-]?key|translate[_-]?api[_-]?key|stt[_-]?api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|pairing[_-]?token|pairingToken|token|secret|client[_-]?secret|password|passwd|pwd|cookie|cookies|authorization|proxy|ytdlp[_-]?proxy|https?[_-]?proxy|credentials?|session|sessionid)$/i;
 
   function redactValue(value, seen) {
     if (typeof value === "string") return redactString(value);

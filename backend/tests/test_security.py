@@ -634,22 +634,35 @@ def test_gitignore_and_start_scripts_wire_pairing_token():
     ignore_lines = {line.strip() for line in gitignore.splitlines()}
     assert ".pairing-token" in ignore_lines
     assert "backend/.pairing-token" in ignore_lines
+    assert "backend/.backend.pid" in ignore_lines
 
     start_bat = (repo / "start.bat").read_bytes().decode("utf-8")
     assert "\r\n" in start_bat
     assert "uv run python -m app.pairing" in start_bat
     assert start_bat.index("uv run python -m app.pairing") < start_bat.index(
-        "uv run uvicorn app.main:app --host 127.0.0.1 --port 8000"
+        "scripts\\backend_ctl.py"
     )
-    assert "uv run uvicorn app.main:app --host 127.0.0.1 --port 8000" in start_bat
+    assert 'set "YTST_PID_FILE=%ROOT%backend\\.backend.pid"' in start_bat
 
     start_sh = (repo / "start.sh").read_text(encoding="utf-8")
     assert "\r\n" not in start_sh
     assert "uv run python -m app.pairing" in start_sh
     assert start_sh.index("uv run python -m app.pairing") < start_sh.index(
-        "exec uv run uvicorn app.main:app --host 127.0.0.1 --port 8000"
+        'python "$ROOT/scripts/backend_ctl.py" start'
     )
-    assert "exec uv run uvicorn app.main:app --host 127.0.0.1 --port 8000" in start_sh
+    assert 'YTST_PID_FILE="$ROOT/backend/.backend.pid"' in start_sh
+
+    stop_bat = (repo / "stop.bat").read_bytes().decode("utf-8")
+    assert "scripts\\backend_ctl.py" in stop_bat
+    assert stop_bat.index("stop") > 0
+    stop_sh = (repo / "stop.sh").read_text(encoding="utf-8")
+    assert "$ROOT/scripts/backend_ctl.py" in stop_sh
+    assert '"$ROOT/scripts/backend_ctl.py" stop' in stop_sh
+
+    helper = (repo / "scripts" / "backend_ctl.py").read_text(encoding="utf-8")
+    assert '"--host",' in helper and '"--port",' in helper
+    assert 'HOST = "127.0.0.1"' in helper and "PORT = 8000" in helper
+    assert "command_line_matches" in helper
 
     env_example = (repo / "backend" / ".env.example").read_text(encoding="utf-8")
     for key in [
@@ -658,5 +671,10 @@ def test_gitignore_and_start_scripts_wire_pairing_token():
         "MAX_REQUEST_BYTES",
         "RATE_LIMIT_REQUESTS",
         "RATE_LIMIT_WINDOW_SECONDS",
+        "MAX_VIDEO_MINUTES",
+        "TRANSLATE_BASE_URL=https://api.openai.com/v1",
+        "TRANSLATE_BASE_URL=https://openrouter.ai/api/v1",
+        "TRANSLATE_BASE_URL=http://127.0.0.1:11434/v1",
+        "TRANSLATE_BASE_URL=https://api.gapgpt.ir/v1",
     ]:
         assert key in env_example

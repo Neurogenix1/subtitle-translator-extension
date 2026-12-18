@@ -28,6 +28,7 @@ REQUIRED_IGNORED = [
     "cookies.sqlite",
     ".pairing-token",
     "backend/.pairing-token",
+    "backend/.backend.pid",
     "server.pem",
     "server.key",
     "bundle.p12",
@@ -84,6 +85,8 @@ def test_gitignore_covers_secrets_cookies_tokens_keys_backups_caches_and_profile
         ".gitleaks.toml",
         ".pre-commit-config.yaml",
         "backend/.env.example",
+        "docs/USAGE.md",
+        "README.fa.md",
         "extension/manifest.json",
         "backend/tests/test_stage3_security.py",
     ]

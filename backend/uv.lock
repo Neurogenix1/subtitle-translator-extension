@@ -406,7 +406,7 @@ wheels = [
 
 [[package]]
 name = "yt-subtitle-translator-backend"
-version = "0.1.0"
+version = "0.4.0-beta"
 source = { virtual = "." }
 dependencies = [
     { name = "fastapi" },

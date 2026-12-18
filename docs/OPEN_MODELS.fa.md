@@ -4,27 +4,27 @@
 
 ## اصل کار
 
-این پروژه **به مدل‌ها وصل می‌شود؛ مدلی را همراه خود ندارد، در بسته نمی‌گنجاند، نسخه مدل را ثابت نمی‌کند و به‌صورت پنهانی دانلود نمی‌کند**. شما مدل را انتخاب می‌کنید و هر جا که بخواهید اجرا می‌کنید: یک نقطه پایانی سازگار با OpenAI (Ollama، LM Studio، سرور llama.cpp یا سرویس میزبانی‌شده مثل Hugging Face) یا یک پوشه مدل محلی faster-whisper. تنظیمات در `backend/.env` قرار می‌گیرند و نام مدل‌ها هرگز به‌صورت مقدار پیش‌فرض در کد نوشته نمی‌شود.
+این پروژه **به مدل‌ها وصل می‌شود؛ مدلی را همراه خود ندارد، در بسته نمی‌گنجاند، نسخه مدل را ثابت نمی‌کند و به‌صورت پنهانی دانلود نمی‌کند**. شما مدل را انتخاب می‌کنید و هر جا که بخواهید اجرا می‌کنید: یک نقطه پایانی سازگار با OpenAI (مثلاً OpenAI، OpenRouter، GapGPT، Hugging Face Inference Providers، Ollama، LM Studio یا سرور llama.cpp) یا یک پوشه مدل محلی faster-whisper. تنظیمات در ackend/.env قرار می‌گیرند و نام مدل‌ها هرگز به‌صورت مقدار پیش‌فرض در کد نوشته نمی‌شود.
 
-بعد از تغییر مدل‌ها، `scripts/check_model.py` را اجرا کنید. این اسکریپت بک‌اندهای تنظیم‌شده را بررسی می‌کند و هیچ مدلی دانلود نمی‌کند.
+بعد از تغییر مدل‌ها، scripts/check_model.py را اجرا کنید. این اسکریپت بک‌اندهای تنظیم‌شده را بررسی می‌کند و هیچ مدلی دانلود نمی‌کند.
 
 ## حریم خصوصی: میزبانی‌شده در برابر محلی
 
 | راه‌اندازی | چه چیزی از ماشین شما خارج می‌شود |
 | --- | --- |
-| **نقطه پایانی ترجمه میزبانی‌شده** (مثلاً Hugging Face Inference Providers یا GapGPT) | متن زیرنویس‌ها که برای ترجمه فرستاده می‌شود، به‌همراه اطلاعات عادی درخواست و کلید API شما به آن سرویس می‌رود. سیاست حریم خصوصی همان سرویس اعمال می‌شود. |
+| **نقطه پایانی ترجمه میزبانی‌شده** (مثلاً OpenAI، OpenRouter، GapGPT یا Hugging Face Inference Providers) | متن زیرنویس‌ها که برای ترجمه فرستاده می‌شود، به‌همراه اطلاعات عادی درخواست و کلید API شما به آن سرویس می‌رود. سیاست حریم خصوصی همان سرویس اعمال می‌شود. |
 | **نقطه پایانی تبدیل گفتار به متن میزبانی‌شده** | بخش‌های صوتی دانلودشده به آن سرویس فرستاده می‌شوند. |
 | **نقطه پایانی ترجمه محلی** (Ollama، LM Studio، سرور llama.cpp روی loopback) | متن زیرنویس روی ماشین شما می‌ماند. فقط ترافیک یوتیوب (زیرنویس و دانلود صدا) به یوتیوب می‌رود. |
-| **faster-whisper محلی** (`WHISPER_MODEL` روی یک پوشه محلی) | صدا روی ماشین شما می‌ماند. |
-| **دانلود اختیاری مدل** (`ALLOW_MODEL_DOWNLOAD=true`) | فایل‌های مدل یک بار از Hugging Face گرفته می‌شوند؛ صدا و زیرنویس همچنان محلی پردازش می‌شوند. |
+| **faster-whisper محلی** (WHISPER_MODEL روی یک پوشه محلی) | صدا روی ماشین شما می‌ماند. |
+| **دانلود اختیاری مدل** (ALLOW_MODEL_DOWNLOAD=true) | فایل‌های مدل یک بار از Hugging Face گرفته می‌شوند؛ صدا و زیرنویس همچنان محلی پردازش می‌شوند. |
 
 ترکیب این حالت‌ها مجاز است: مثلاً مترجم محلی با STT میزبانی‌شده، یا برعکس. هر نقش تنظیمات خودش را دارد. خود بک‌اند هیچ تله‌متری ندارد و فقط روی loopback گوش می‌دهد. به [PRIVACY.md](../PRIVACY.md) مراجعه کنید.
 
 ## اتصال به نقطه‌های پایانی
 
-مقادیر مشترک `GAPGPT_BASE_URL` / `GAPGPT_API_KEY` برای هر دو نقش به‌عنوان جایگزین استفاده می‌شوند. برای هر نقش می‌توانید با `TRANSLATE_*` یا `STT_*` آن را بازنویسی کنید:
+نقش ترجمه و نقش تبدیل گفتار به متن را جداگانه با TRANSLATE_* و STT_* تنظیم کنید. هر نقش آدرس پایه، کلید API و مدل خودش را دارد و می‌توانید سرویس‌دهنده‌ها را ترکیب کنید. برای سازگاری با پیکربندی‌های قدیمی، مقادیر مشترک GAPGPT_BASE_URL / GAPGPT_API_KEY همچنان در صورت خالی بودن متغیرهای همان نقش به‌عنوان جایگزین کار می‌کنند.
 
-```dotenv
+`dotenv
 # نقش ترجمه
 TRANSLATE_BASE_URL=
 TRANSLATE_API_KEY=
@@ -40,9 +40,55 @@ WHISPER_MODEL=
 WHISPER_DEVICE=auto
 WHISPER_COMPUTE_TYPE=default
 ALLOW_MODEL_DOWNLOAD=false
-```
+`
 
-آدرس‌های loopback (`127.0.0.1`، `localhost`، `::1`) بدون کلید API مجاز هستند. آدرس‌های میزبانی‌شده کلید لازم دارند. بعد از ویرایش `.env` بک‌اند را دوباره اجرا کنید و سپس در پوشه `backend/` دستور `uv run python scripts/check_model.py` را اجرا کنید.
+آدرس‌های loopback (127.0.0.1، localhost، ::1) بدون کلید API مجاز هستند. آدرس‌های میزبانی‌شده کلید لازم دارند. هیچ آدرس سرویس‌دهنده‌ای به‌صورت پیش‌فرض در کد ثابت نشده است: آدرس پایه سرویس‌دهنده انتخابی خود را صراحتاً تنظیم کنید. بعد از ویرایش .env بک‌اند را دوباره اجرا کنید و سپس در پوشه ackend/ دستور uv run python scripts/check_model.py را اجرا کنید.
+
+### OpenAI (نمونه میزبانی‌شده)
+
+از کلید API و شناسه مدل‌های در دسترس حساب OpenAI خود استفاده کنید:
+
+`dotenv
+# backend/.env
+TRANSLATE_BASE_URL=https://api.openai.com/v1
+TRANSLATE_API_KEY=your_openai_api_key
+TRANSLATE_MODEL=gpt-4o-mini
+
+STT_BASE_URL=https://api.openai.com/v1
+STT_API_KEY=your_openai_api_key
+STT_MODEL=whisper-1
+`
+
+### OpenRouter (نمونه ترجمه میزبانی‌شده)
+
+OpenRouter یک API چت سازگار با OpenAI ارائه می‌دهد. آدرس پایه و شناسه مدلی از فهرست مدل‌های آن را به کار ببرید و آن را با faster-whisper محلی یا هر نقطه پایانی STT میزبانی‌شده ترکیب کنید:
+
+`dotenv
+# backend/.env
+TRANSLATE_BASE_URL=https://openrouter.ai/api/v1
+TRANSLATE_API_KEY=your_openrouter_api_key
+TRANSLATE_MODEL=openai/gpt-4o-mini
+
+# تبدیل گفتار به متن: یا faster-whisper محلی (WHISPER_MODEL در پایین) یا یک نقطه پایانی STT میزبانی‌شده، مثلاً:
+# STT_BASE_URL=https://api.openai.com/v1
+# STT_API_KEY=your_stt_api_key
+# STT_MODEL=whisper-1
+`
+
+### GapGPT (نمونه میزبانی‌شده)
+
+GapGPT یکی از گزینه‌های میزبانی‌شده در کنار سایر گزینه‌هاست؛ آدرس پایه و شناسه مدل‌ها را از حساب GapGPT خود بردارید:
+
+`dotenv
+# backend/.env
+TRANSLATE_BASE_URL=https://api.gapgpt.ir/v1
+TRANSLATE_API_KEY=your_gapgpt_api_key
+TRANSLATE_MODEL=your_gapgpt_translate_model
+
+STT_BASE_URL=https://api.gapgpt.ir/v1
+STT_API_KEY=your_gapgpt_api_key
+STT_MODEL=your_gapgpt_stt_model
+`
 
 ### Ollama (ترجمه محلی)
 

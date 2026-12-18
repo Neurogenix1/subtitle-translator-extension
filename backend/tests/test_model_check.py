@@ -216,7 +216,7 @@ def test_hosted_endpoint_without_key_fails_before_network_with_guidance(tmp_path
     assert reachable.status == FAIL
     assert "no credentials configured" in reachable.detail
     assert "TRANSLATE_API_KEY" in reachable.suggestion
-    assert "GAPGPT_API_KEY" in reachable.suggestion
+    assert "GAPGPT_API_KEY" not in reachable.suggestion
     assert all(check.status == FAIL for check in checks)
     report = Report(checks=list(checks))
     assert "TRANSLATE_API_KEY" in report.render()

@@ -1,5 +1,5 @@
 /* Service worker: API relay + main-world YouTube player response extraction.
- * The GapGPT API key lives only in backend/.env and is never present in the extension. */
+ * Provider API keys live only in backend/.env and are never present in the extension. */
 
 importScripts("url-policy.js", "error-handling.js", "performance.js", "translation-cache.js");
 

@@ -214,7 +214,7 @@ async def _models_probe(
                         f"{base} endpoint reachable",
                         FAIL,
                         f"{endpoint} has no credentials configured ({exc.code})",
-                        f"Set {setting.replace('_MODEL', '_API_KEY')} (or the shared GAPGPT_API_KEY) in backend/.env, or use a loopback endpoint that needs no key, then restart the backend.",
+                        f"Set {setting.replace('_MODEL', '_API_KEY')} in backend/.env, or use a loopback endpoint that needs no key, then restart the backend.",
                     )
                 ],
                 None,
@@ -227,7 +227,7 @@ async def _models_probe(
                         f"{base} endpoint reachable",
                         FAIL,
                         f"{endpoint} rejected the credentials ({exc.code})",
-                        f"Set a valid {setting.replace('_MODEL', '_API_KEY')} (or the shared GAPGPT_API_KEY) in backend/.env and restart the backend.",
+                        f"Set a valid {setting.replace('_MODEL', '_API_KEY')} in backend/.env and restart the backend.",
                     )
                 ],
                 None,

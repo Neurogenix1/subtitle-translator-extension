@@ -20,6 +20,8 @@ cookies.sqlite
 # Backend pairing token generated on first run
 .pairing-token
 backend/.pairing-token
+# Backend PID file written by start.bat / start.sh
+backend/.backend.pid
 # Local backups that may contain secret-bearing files
 *.bak
 *.bak-*

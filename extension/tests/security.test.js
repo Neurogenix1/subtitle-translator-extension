@@ -106,9 +106,9 @@ test("manifest pins a valid RSA-2048 public key and stable extension ID", () => 
     if (!fs.statSync(path.join(REPO, name)).isFile()) continue;
     assert.equal(/\.(?:pem|key|p12|pfx|jks)$/i.test(name), false, `private key file at repo root: ${name}`);
   }
-  const readme = fs.readFileSync(path.join(REPO, "README.md"), "utf8");
-  assert.match(readme, /private key/i);
-  assert.ok(readme.includes(EXPECTED_EXTENSION_ID));
+  const docs = fs.readFileSync(path.join(REPO, "docs", "USAGE.md"), "utf8");
+  assert.match(docs, /private key/i);
+  assert.ok(docs.includes(EXPECTED_EXTENSION_ID));
 });
 
 // ------------------------------------------------------------------------ CSP

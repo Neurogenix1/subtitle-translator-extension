@@ -42,10 +42,10 @@ cp .env.example .env          # macOS / Linux</pre>
             </div>
           </div>
           <div class="setup-step">
-            <div class="setup-step-title" data-i18n="setupStepKey">2. Set GAPGPT_API_KEY in backend/.env</div>
-            <pre class="setup-code" dir="ltr">GAPGPT_API_KEY=your_key_here</pre>
+            <div class="setup-step-title" data-i18n="setupStepKey">2. Set TRANSLATE_API_KEY in backend/.env</div>
+            <pre class="setup-code" dir="ltr">TRANSLATE_API_KEY=your_key_here</pre>
             <div class="hint" data-i18n="setupModelsHint">
-              Optional: run uv run python scripts/feasibility.py to pick TRANSLATE_MODEL and STT_MODEL automatically.
+              Choose a provider example in .env.example (OpenAI, OpenRouter, Ollama, GapGPT) and set TRANSLATE_MODEL and STT_MODEL (or WHISPER_MODEL); optional: run uv run python scripts/feasibility.py for hosted endpoints.
             </div>
           </div>
           <div class="setup-step">

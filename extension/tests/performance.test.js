@@ -821,6 +821,6 @@ test("content, background and popup wire Stage 6 performance features", () => {
     }
   }
   assert.match(POPUP_STRINGS.en.clearCache, /clear cache/i);
-  const readme = fs.readFileSync(path.join(REPO, "README.md"), "utf8");
-  assert.match(readme, /Stage 6/i);
+  const docs = fs.readFileSync(path.join(REPO, "docs", "USAGE.md"), "utf8");
+  assert.match(docs, /Stage 6/i);
 });

@@ -115,8 +115,8 @@
         "fa": "سرویس هوش مصنوعی موقتاً در دسترس نیست یا پاسخ دروازه نامعتبر برگرداند (HTTP 502/504)."
       },
       "action": {
-        "en": "Retry is safe. If it keeps failing, check your internet connection and GAPGPT_BASE_URL in backend/.env.",
-        "fa": "تلاش دوباره بی‌خطر است. اگر ادامه داشت، اتصال اینترنت و GAPGPT_BASE_URL در backend/.env را بررسی کنید."
+        "en": "Retry is safe. If it keeps failing, check your internet connection and TRANSLATE_BASE_URL / STT_BASE_URL in backend/.env.",
+        "fa": "تلاش دوباره بی‌خطر است. اگر ادامه داشت، اتصال اینترنت و TRANSLATE_BASE_URL / STT_BASE_URL را در backend/.env بررسی کنید."
       }
     },
     "provider_auth": {
@@ -125,12 +125,12 @@
       "autoHideMs": 0,
       "actionKind": "retry",
       "message": {
-        "en": "API key invalid or missing (HTTP 401/403). Check GAPGPT_API_KEY in backend/.env.",
-        "fa": "کلید API نامعتبر است یا وجود ندارد (HTTP 401/403). مقدار GAPGPT_API_KEY را در backend/.env بررسی کنید."
+        "en": "API key invalid or missing (HTTP 401/403). Check TRANSLATE_API_KEY / STT_API_KEY in backend/.env.",
+        "fa": "کلید API نامعتبر است یا وجود ندارد (HTTP 401/403). مقدار TRANSLATE_API_KEY / STT_API_KEY را در backend/.env بررسی کنید."
       },
       "action": {
-        "en": "Check GAPGPT_API_KEY in backend/.env, restart the backend, then press Retry.",
-        "fa": "مقدار GAPGPT_API_KEY را در backend/.env بررسی کنید، بک‌اند را دوباره اجرا کنید و سپس «تلاش دوباره» را بزنید."
+        "en": "Check TRANSLATE_API_KEY / STT_API_KEY in backend/.env, restart the backend, then press Retry. Loopback endpoints usually need no key.",
+        "fa": "مقدار TRANSLATE_API_KEY / STT_API_KEY را در backend/.env بررسی کنید، بک‌اند را دوباره اجرا کنید و سپس «تلاش دوباره» را بزنید. نقطه‌های پایانی loopback معمولاً به کلید نیاز ندارند."
       }
     },
     "quota_exceeded": {
@@ -143,8 +143,8 @@
         "fa": "سهمیه یا محدودیت نرخ مصرف به پایان رسیده است."
       },
       "action": {
-        "en": "Wait for the rate limit to reset, then press Retry. If your balance is empty, top up your GapGPT account.",
-        "fa": "تا پایان محدودیت نرخ صبر کنید و سپس «تلاش دوباره» را بزنید. اگر موجودی تمام شده، حساب GapGPT را شارژ کنید."
+        "en": "Wait for the rate limit to reset, then press Retry. If your balance is empty, top up your provider account.",
+        "fa": "تا پایان محدودیت نرخ صبر کنید و سپس «تلاش دوباره» را بزنید. اگر موجودی تمام شده، حساب سرویس‌دهنده خود را شارژ کنید."
       },
       "variants": {
         "rate_limit": {
@@ -163,8 +163,8 @@
             "fa": "سهمیه یا موجودی حساب تمام شده است (HTTP 402)."
           },
           "action": {
-            "en": "Top up your GapGPT account balance, then press Retry.",
-            "fa": "حساب GapGPT خود را شارژ کنید و سپس «تلاش دوباره» را بزنید."
+            "en": "Top up your provider account balance, then press Retry.",
+            "fa": "موجودی حساب سرویس‌دهنده خود را شارژ کنید و سپس «تلاش دوباره» را بزنید."
           }
         }
       }

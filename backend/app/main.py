@@ -7,7 +7,9 @@ from contextlib import asynccontextmanager
 import logging
 import re
 import time
+import tomllib
 import uuid
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
@@ -113,7 +115,9 @@ def _http_error(status_code: int, code: str, message: str, headers: dict[str, st
     return HTTPException(status_code=status_code, detail={"code": code, "message": safe_message}, headers=headers)
 
 
-APP_VERSION = "0.3.0"
+_PYPROJECT_PATH = Path(__file__).resolve().parent.parent / "pyproject.toml"
+with _PYPROJECT_PATH.open("rb") as _pyproject_file:
+    APP_VERSION = str(tomllib.load(_pyproject_file)["project"]["version"])
 
 # Job status entries stay metadata-only; generated cues are read from the
 # transcript/translation stores via /generated-subtitles/{video_id}.

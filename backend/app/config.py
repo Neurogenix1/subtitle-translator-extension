@@ -15,7 +15,8 @@ from dotenv import dotenv_values
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 ENV_PATH = BACKEND_DIR / ".env"
-DEFAULT_BASE_URL = "https://api.gapgpt.ir/v1"
+# No provider is hardcoded as a default endpoint. Configure TRANSLATE_BASE_URL /
+# STT_BASE_URL (or legacy shared GAPGPT_BASE_URL) in backend/.env.
 DEFAULT_EXTENSION_ORIGIN = "chrome-extension://ckldmdnnfjdpaedipbnddjkgecjlihdn"
 YOUTUBE_ORIGIN = "https://www.youtube.com"
 DEFAULT_PAIRING_TOKEN_FILE = BACKEND_DIR / ".pairing-token"
@@ -135,10 +136,10 @@ def _parse_glossary(value: str) -> dict[str, str]:
 
 @dataclass(frozen=True)
 class Settings:
-    # Shared fallback for both roles (kept for backward compatibility).
+    # Legacy shared fallback for both roles (kept for backward compatibility).
     api_key: str = field(default="", repr=False)
-    base_url: str = DEFAULT_BASE_URL
-    # Optional per-role OpenAI-compatible endpoints. Empty means "use the shared values".
+    base_url: str = ""
+    # Per-role OpenAI-compatible endpoints. Empty means "use the shared value".
     translate_base_url: str = ""
     translate_api_key: str = field(default="", repr=False)
     stt_base_url: str = ""
@@ -202,11 +203,17 @@ class Settings:
 
     @property
     def provider_ready(self) -> bool:
-        translate_ready = bool(self.translate_model) and bool(
-            self.translate_key or is_local_endpoint(self.translate_endpoint)
+        translate_endpoint = self.translate_endpoint
+        stt_endpoint = self.stt_endpoint
+        translate_ready = (
+            bool(self.translate_model)
+            and bool(translate_endpoint)
+            and bool(self.translate_key or is_local_endpoint(translate_endpoint))
         )
         stt_ready = self.stt_local or (
-            bool(self.stt_model) and bool(self.stt_key or is_local_endpoint(self.stt_endpoint))
+            bool(self.stt_model)
+            and bool(stt_endpoint)
+            and bool(self.stt_key or is_local_endpoint(stt_endpoint))
         )
         return translate_ready and stt_ready
 
@@ -225,7 +232,8 @@ def load_settings(env_path: Path = ENV_PATH) -> Settings:
     if not token_file.is_absolute():
         token_file = BACKEND_DIR / token_file
     api_key = env.get("GAPGPT_API_KEY", "")
-    base_url = (env.get("GAPGPT_BASE_URL") or DEFAULT_BASE_URL).rstrip("/")
+    legacy_base_url = (env.get("GAPGPT_BASE_URL") or "").rstrip("/")
+    base_url = legacy_base_url
     return Settings(
         api_key=api_key,
         base_url=base_url,

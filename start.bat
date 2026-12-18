@@ -1,5 +1,7 @@
 @echo off
 setlocal
+set "ROOT=%~dp0"
+set "YTST_PID_FILE=%ROOT%backend\.backend.pid"
 
 where uv >nul 2>nul
 if errorlevel 1 (
@@ -25,7 +27,7 @@ if errorlevel 1 (
   exit /b 1
 )
 echo [ytst] Starting backend on http://127.0.0.1:8000 ...
-uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
+uv run python "%ROOT%scripts\backend_ctl.py" start
 set "EXIT_CODE=%ERRORLEVEL%"
 if not "%EXIT_CODE%"=="0" (
   echo [ytst] Backend exited with code %EXIT_CODE%.
