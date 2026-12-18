@@ -16,6 +16,7 @@ from typing import Callable
 
 import yt_dlp
 
+from . import local_stt
 from .cache import CacheStore
 from .config import Settings
 from .errors import message as catalog_message
@@ -579,6 +580,7 @@ async def transcribe_video(
     on_download: Callable[[float], None] | None = None,
     on_transcribe: Callable[[int, int], None] | None = None,
     on_chunks: Callable[[int], None] | None = None,
+    on_status: Callable[[str], None] | None = None,
     confirm_long: bool = False,
 ) -> tuple[list[dict], dict]:
     """Download audio, split into chunks, transcribe with retries and reusable chunk cache."""
@@ -596,6 +598,16 @@ async def transcribe_video(
     def ensure_duration_allowed(seconds: float | None) -> None:
         if seconds and seconds > limit_seconds and not confirm_long:
             raise FallbackError(422, "video_too_long", catalog_message("video_too_long", "en"))
+
+    # Fail before downloading audio when a local model is missing and downloads are disabled.
+    # Status for a real model load/download is emitted when the first chunk starts loading.
+    if settings.whisper_model:
+        try:
+            await asyncio.to_thread(local_stt.resolve_model, settings)
+        except local_stt.LocalModelError as exc:
+            raise FallbackError(exc.status_code, exc.code, exc.message) from None
+
+    stt_model_key = settings.whisper_model or settings.stt_model
 
     with tempfile.TemporaryDirectory(prefix="ytst_") as tmp:
         workdir = Path(tmp)
@@ -627,22 +639,38 @@ async def transcribe_video(
                 index,
                 offset=offset,
                 chunk_dur=chunk_dur,
+                model=stt_model_key,
             )
             if cached is not None:
                 result = cached["result"]
                 logger.info("Reusing cached STT chunk %d/%d for %s", index + 1, total_chunks, video_id)
             else:
-                data = await asyncio.to_thread(chunk_path.read_bytes)
-                try:
-                    result = await retry_async(
-                        lambda: client.transcribe(chunk_path.name, data, mime="audio/mpeg"),
-                        should_retry=lambda exc, _attempt: provider_error_retryable(exc),
-                    )
-                except Exception as exc:
-                    # Let ProviderError bubble unchanged; hide raw internal text for other failures.
-                    if hasattr(exc, "status_code") and hasattr(exc, "code"):
-                        raise
-                    raise FallbackError(502, "transcription_failed", catalog_message("transcription_failed", "en")) from None
+                if settings.whisper_model:
+                    try:
+                        result = await asyncio.to_thread(
+                            local_stt.transcribe_local, settings, chunk_path, on_status
+                        )
+                    except local_stt.LocalModelError as exc:
+                        raise FallbackError(exc.status_code, exc.code, exc.message) from None
+                    except Exception as exc:
+                        logger.warning("Local faster-whisper failed (%s)", type(exc).__name__)
+                        raise FallbackError(
+                            502,
+                            "transcription_failed",
+                            catalog_message("transcription_failed", "en"),
+                        ) from None
+                else:
+                    data = await asyncio.to_thread(chunk_path.read_bytes)
+                    try:
+                        result = await retry_async(
+                            lambda: client.transcribe(chunk_path.name, data, mime="audio/mpeg"),
+                            should_retry=lambda exc, _attempt: provider_error_retryable(exc),
+                        )
+                    except Exception as exc:
+                        # Let ProviderError bubble unchanged; hide raw internal text for other failures.
+                        if hasattr(exc, "status_code") and hasattr(exc, "code"):
+                            raise
+                        raise FallbackError(502, "transcription_failed", catalog_message("transcription_failed", "en")) from None
                 add_warning(
                     chunk_store.save_transcript_chunk(
                         video_id,
@@ -651,6 +679,7 @@ async def transcribe_video(
                         result,
                         offset=offset,
                         chunk_dur=chunk_dur,
+                        model=stt_model_key,
                     )
                 )
             segments, detected = _segments_from_response(result, offset, chunk_dur)

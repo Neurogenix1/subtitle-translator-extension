@@ -73,6 +73,18 @@ test("catalogue actions encode the required recovery guidance", () => {
   assert.match(catalogue.entries.provider_auth.action.en, /backend\/\.env/);
   assert.match(catalogue.entries.model_not_found.message.en, /TRANSLATE_MODEL/);
   assert.match(catalogue.entries.model_not_found.message.en, /STT_MODEL/);
+  assert.match(catalogue.entries.model_not_found.message.en, /WHISPER_MODEL/);
+  const modelDownload = catalogue.entries.model_download_disabled;
+  assert.match(modelDownload.message.en, /WHISPER_MODEL/);
+  assert.match(modelDownload.message.en, /ALLOW_MODEL_DOWNLOAD=true/);
+  assert.match(modelDownload.message.en, /Hugging Face/);
+  assert.match(modelDownload.action.en, /local faster-whisper model folder/);
+  assert.match(modelDownload.action.en, /check_model\.py/);
+  assert.ok(modelDownload.message.fa && modelDownload.action.fa);
+  const localStt = catalogue.entries.local_stt_unavailable;
+  assert.match(localStt.action.en, /uv pip install faster-whisper/);
+  assert.match(localStt.action.en, /ALLOW_MODEL_DOWNLOAD=true/);
+  assert.ok(localStt.message.fa && localStt.action.fa);
   assert.match(catalogue.entries.quota_exceeded.variants.rate_limit.action.en, /Retry-After/);
   assert.match(catalogue.entries.quota_exceeded.variants.payment.action.en, /[Tt]op up/);
   assert.match(catalogue.entries.translation_format_error.action.en, /original language/i);

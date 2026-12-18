@@ -193,6 +193,7 @@ def test_health_is_public_and_minimal_while_everything_else_requires_pairing(sec
         "has_api_key": True,
         "translate_model": "fake-translate-model",
         "stt_model": "fake-stt-model",
+        "stt_backend": "remote",
         "ready": True,
     }
 
@@ -518,7 +519,7 @@ def test_provider_youtube_and_fallback_errors_are_redacted(tmp_path, monkeypatch
             return False
 
     class FakeStore:
-        def load_transcript(self, _video_id):
+        def load_transcript(self, _video_id, **_kwargs):
             return None
 
     async def failing_transcribe(*_args, **_kwargs):

@@ -269,7 +269,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "ok": True,
             "has_api_key": settings.has_key,
             "translate_model": settings.translate_model or None,
-            "stt_model": settings.stt_model or None,
+            "stt_model": settings.whisper_model or settings.stt_model or None,
+            "stt_backend": "local" if settings.whisper_model else "remote",
             "ready": settings.provider_ready,
         }
 

@@ -83,6 +83,20 @@ test("classifyHealth distinguishes ready, missing API key, and missing models", 
   assert.equal(inferredReady.state, "ready");
   assert.equal(inferredReady.ready, true);
 
+  // An explicit ready:false from the backend wins over the old inference fallback
+  // (for example mixed local/hosted roles missing one hosted STT key).
+  const explicitNotReady = Errors.classifyHealth({
+    ready: false,
+    has_api_key: true,
+    translate_model: "m",
+    stt_model: "w",
+  });
+  assert.equal(explicitNotReady.state, "setup");
+  assert.equal(explicitNotReady.ready, false);
+  assert.equal(explicitNotReady.hasModels, true);
+  assert.equal(explicitNotReady.missingApiKey, false);
+  assert.equal(explicitNotReady.missingModels, false);
+
   const empty = Errors.classifyHealth(null);
   assert.equal(empty.state, "setup");
   assert.equal(empty.missingApiKey, true);

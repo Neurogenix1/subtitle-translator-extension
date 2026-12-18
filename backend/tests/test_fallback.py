@@ -63,7 +63,9 @@ def test_generation_downloads_transcribes_saves_and_translates(settings, fake_pr
     store = CacheStore(settings.cache_dir)
     events = []
 
-    async def fake_transcribe(settings, video_id, client, *, on_download, on_chunks, on_transcribe):
+    async def fake_transcribe(
+        settings, video_id, client, *, on_download, on_chunks, on_transcribe, on_status=None
+    ):
         events.append(("transcribe", video_id))
         on_download(0.5)
         events.append(("progress", "downloading", 18))
@@ -130,7 +132,9 @@ def test_generation_emits_progress_messages(settings, fake_provider, monkeypatch
 
     fake_provider.items = [snapshot_echo]
 
-    async def fake_transcribe(settings, video_id, client, *, on_download, on_chunks, on_transcribe):
+    async def fake_transcribe(
+        settings, video_id, client, *, on_download, on_chunks, on_transcribe, on_status=None
+    ):
         on_chunks(1)
         on_transcribe(0, 1)
         return [dict(cue) for cue in TRANSCRIPT], {"duration": 10.0, "language": "english"}

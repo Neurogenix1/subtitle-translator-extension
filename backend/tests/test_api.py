@@ -67,6 +67,7 @@ def test_health_is_minimal_and_status_reports_ready_without_leaking_key(api):
         "has_api_key": True,
         "translate_model": "fake-translate-model",
         "stt_model": "fake-stt-model",
+        "stt_backend": "remote",
         "ready": True,
     }
     assert "test-secret-key" not in status.text

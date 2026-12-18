@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -27,6 +28,22 @@ def normalize_extension_origin(value: object) -> str:
     if _EXTENSION_ORIGIN_RE.fullmatch(origin):
         return origin
     return DEFAULT_EXTENSION_ORIGIN
+
+
+def is_local_endpoint(url: str) -> bool:
+    """True for loopback OpenAI-compatible endpoints, which usually need no API key."""
+    try:
+        host = (urllib.parse.urlparse(str(url or "")).hostname or "").lower()
+    except ValueError:
+        return False
+    return host in {"127.0.0.1", "localhost", "::1"}
+
+
+def _env_bool(value: str, default: bool = False) -> bool:
+    text = str(value or "").strip().lower()
+    if not text:
+        return default
+    return text in {"1", "true", "yes", "on"}
 
 
 def detect_system_proxy() -> str | None:
@@ -118,10 +135,22 @@ def _parse_glossary(value: str) -> dict[str, str]:
 
 @dataclass(frozen=True)
 class Settings:
+    # Shared fallback for both roles (kept for backward compatibility).
     api_key: str = field(default="", repr=False)
     base_url: str = DEFAULT_BASE_URL
+    # Optional per-role OpenAI-compatible endpoints. Empty means "use the shared values".
+    translate_base_url: str = ""
+    translate_api_key: str = field(default="", repr=False)
+    stt_base_url: str = ""
+    stt_api_key: str = field(default="", repr=False)
     translate_model: str = ""
     stt_model: str = ""
+    # Local faster-whisper: a model folder or a model name. Downloads are opt-in.
+    whisper_model: str = ""
+    whisper_device: str = "auto"
+    whisper_compute_type: str = "default"
+    whisper_model_approx_mb: int = 0
+    allow_model_download: bool = False
     cache_dir: Path = BACKEND_DIR / "cache"
     batch_size: int = 40
     stt_chunk_seconds: int = 600
@@ -137,12 +166,49 @@ class Settings:
     rate_limit_window_seconds: int = 60
 
     @property
+    def translate_endpoint(self) -> str:
+        return (self.translate_base_url or self.base_url or "").rstrip("/")
+
+    @property
+    def stt_endpoint(self) -> str:
+        return (self.stt_base_url or self.base_url or "").rstrip("/")
+
+    @property
+    def translate_key(self) -> str:
+        return self.translate_api_key or self.api_key
+
+    @property
+    def stt_key(self) -> str:
+        return self.stt_api_key or self.api_key
+
+    @property
+    def stt_local(self) -> bool:
+        return bool(self.whisper_model)
+
+    @property
     def has_key(self) -> bool:
-        return bool(self.api_key)
+        """True when credentials or a local endpoint/model are configured.
+
+        The name is kept for the existing /status contract; local endpoints and
+        local faster-whisper do not require an API key.
+        """
+        return bool(
+            self.translate_key
+            or self.stt_key
+            or self.whisper_model
+            or is_local_endpoint(self.translate_endpoint)
+            or is_local_endpoint(self.stt_endpoint)
+        )
 
     @property
     def provider_ready(self) -> bool:
-        return bool(self.api_key and self.translate_model and self.stt_model)
+        translate_ready = bool(self.translate_model) and bool(
+            self.translate_key or is_local_endpoint(self.translate_endpoint)
+        )
+        stt_ready = self.stt_local or (
+            bool(self.stt_model) and bool(self.stt_key or is_local_endpoint(self.stt_endpoint))
+        )
+        return translate_ready and stt_ready
 
 
 def load_settings(env_path: Path = ENV_PATH) -> Settings:
@@ -158,11 +224,22 @@ def load_settings(env_path: Path = ENV_PATH) -> Settings:
     token_file = Path(env.get("PAIRING_TOKEN_FILE") or ".pairing-token")
     if not token_file.is_absolute():
         token_file = BACKEND_DIR / token_file
+    api_key = env.get("GAPGPT_API_KEY", "")
+    base_url = (env.get("GAPGPT_BASE_URL") or DEFAULT_BASE_URL).rstrip("/")
     return Settings(
-        api_key=env.get("GAPGPT_API_KEY", ""),
-        base_url=(env.get("GAPGPT_BASE_URL") or DEFAULT_BASE_URL).rstrip("/"),
+        api_key=api_key,
+        base_url=base_url,
+        translate_base_url=(env.get("TRANSLATE_BASE_URL") or base_url).rstrip("/"),
+        translate_api_key=env.get("TRANSLATE_API_KEY", "") or api_key,
+        stt_base_url=(env.get("STT_BASE_URL") or base_url).rstrip("/"),
+        stt_api_key=env.get("STT_API_KEY", "") or api_key,
         translate_model=env.get("TRANSLATE_MODEL", ""),
         stt_model=env.get("STT_MODEL", ""),
+        whisper_model=env.get("WHISPER_MODEL", ""),
+        whisper_device=env.get("WHISPER_DEVICE", "") or "auto",
+        whisper_compute_type=env.get("WHISPER_COMPUTE_TYPE", "") or "default",
+        whisper_model_approx_mb=_positive_int(env.get("WHISPER_MODEL_APPROX_MB", ""), 0, 0, 1_000_000),
+        allow_model_download=_env_bool(env.get("ALLOW_MODEL_DOWNLOAD", ""), False),
         cache_dir=cache_dir,
         batch_size=_positive_int(env.get("BATCH_SIZE", ""), 40, 1, 40),
         stt_chunk_seconds=_positive_int(env.get("STT_CHUNK_SECONDS", ""), 600, 30, 1200),

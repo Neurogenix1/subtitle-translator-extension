@@ -57,7 +57,9 @@
     "not_configured": "provider_auth",
     "extension_error": "extension_context_invalidated",
     "no_response": "extension_context_invalidated",
-    "invalid_video_id": "invalid_request"
+    "invalid_video_id": "invalid_request",
+    "model_missing": "model_download_disabled",
+    "whisper_model_missing": "model_download_disabled"
   },
   "entries": {
     "backend_unreachable": {
@@ -173,12 +175,40 @@
       "autoHideMs": 0,
       "actionKind": "retry",
       "message": {
-        "en": "The configured AI model was not found. Check TRANSLATE_MODEL (translation) or STT_MODEL (speech-to-text) in backend/.env.",
-        "fa": "مدل هوش مصنوعی تنظیم‌شده پیدا نشد. مقدار TRANSLATE_MODEL (ترجمه) یا STT_MODEL (تبدیل گفتار به متن) را در backend/.env بررسی کنید."
+        "en": "The configured AI model was not found. Check TRANSLATE_MODEL (translation), STT_MODEL (remote speech-to-text), or WHISPER_MODEL (local faster-whisper) in backend/.env.",
+        "fa": "مدل هوش مصنوعی تنظیم‌شده پیدا نشد. مقدار TRANSLATE_MODEL (ترجمه)، STT_MODEL (تبدیل گفتار به متن راه دور) یا WHISPER_MODEL (faster-whisper محلی) را در backend/.env بررسی کنید."
       },
       "action": {
-        "en": "Set a valid TRANSLATE_MODEL or STT_MODEL in backend/.env, restart the backend, then press Retry.",
-        "fa": "مقدار معتبر TRANSLATE_MODEL یا STT_MODEL را در backend/.env قرار دهید، بک‌اند را دوباره اجرا کنید و سپس «تلاش دوباره» را بزنید."
+        "en": "Set a valid model for your configured endpoint in backend/.env, run `uv run python scripts/check_model.py` from backend/ to verify it, restart the backend, then press Retry.",
+        "fa": "مدل معتبری برای نقطه پایانی تنظیم‌شده در backend/.env قرار دهید، برای بررسی آن در پوشه backend دستور `uv run python scripts/check_model.py` را اجرا کنید، بک‌اند را دوباره اجرا کنید و سپس «تلاش دوباره» را بزنید."
+      }
+    },
+    "model_download_disabled": {
+      "severity": "error",
+      "retryable": true,
+      "autoHideMs": 0,
+      "actionKind": "retry",
+      "message": {
+        "en": "The local speech model is not available and automatic model downloads are disabled. Point WHISPER_MODEL at a local faster-whisper model folder, or set ALLOW_MODEL_DOWNLOAD=true to download the configured model name from Hugging Face once.",
+        "fa": "مدل گفتار محلی در دسترس نیست و دانلود خودکار مدل‌ها غیرفعال است. مقدار WHISPER_MODEL را به پوشه مدل faster-whisper محلی اشاره دهید، یا ALLOW_MODEL_DOWNLOAD=true را تنظیم کنید تا نام مدل تنظیم‌شده یک بار از Hugging Face دانلود شود."
+      },
+      "action": {
+        "en": "In backend/.env, point WHISPER_MODEL at a local faster-whisper model folder (for example /path/to/faster-whisper-model), or set ALLOW_MODEL_DOWNLOAD=true to download the configured WHISPER_MODEL from Hugging Face once (the job will show the model name and approximate size). Restart the backend, then press Retry. Run `uv run python scripts/check_model.py` from backend/ to verify without downloading.",
+        "fa": "در backend/.env مقدار WHISPER_MODEL را به پوشه مدل faster-whisper محلی (مثلاً /path/to/faster-whisper-model) اشاره دهید، یا ALLOW_MODEL_DOWNLOAD=true را تنظیم کنید تا WHISPER_MODEL تنظیم‌شده یک بار از Hugging Face دانلود شود (وضعیت کار نام مدل و حجم تقریبی را نشان می‌دهد). بک‌اند را دوباره اجرا کنید و سپس «تلاش دوباره» را بزنید. برای بررسی بدون دانلود، در پوشه backend دستور `uv run python scripts/check_model.py` را اجرا کنید."
+      }
+    },
+    "local_stt_unavailable": {
+      "severity": "error",
+      "retryable": true,
+      "autoHideMs": 0,
+      "actionKind": "retry",
+      "message": {
+        "en": "Local faster-whisper is selected but the faster-whisper package is not installed.",
+        "fa": "faster-whisper محلی انتخاب شده است اما بسته faster-whisper نصب نیست."
+      },
+      "action": {
+        "en": "In backend/, install it with `uv pip install faster-whisper` (or `pip install faster-whisper`), restart the backend, then press Retry. Run `uv run python scripts/check_model.py` from backend/ to verify the model path. No model is downloaded unless ALLOW_MODEL_DOWNLOAD=true.",
+        "fa": "در پوشه backend بسته را با `uv pip install faster-whisper` (یا `pip install faster-whisper`) نصب کنید، بک‌اند را دوباره اجرا کنید و سپس «تلاش دوباره» را بزنید. برای بررسی مسیر مدل، در پوشه backend دستور `uv run python scripts/check_model.py` را اجرا کنید. هیچ مدلی دانلود نمی‌شود مگر اینکه ALLOW_MODEL_DOWNLOAD=true باشد."
       }
     },
     "translation_format_error": {

@@ -167,9 +167,12 @@ class CacheStore:
     def transcript_path(self, video_id: str) -> Path:
         return self.generated_dir / f"{_safe(video_id)}.json"
 
-    def load_transcript(self, video_id: str) -> list[dict] | None:
+    def load_transcript(self, video_id: str, *, model: str | None = None) -> list[dict] | None:
         data = self._read_json(self.transcript_path(video_id))
         if not isinstance(data, dict) or not isinstance(data.get("cues"), list) or not data["cues"]:
+            return None
+        saved_model = str(data.get("model") or "")
+        if model and saved_model and saved_model != model:
             return None
         cues: list[dict] = []
         for index, raw in enumerate(data["cues"], start=1):
@@ -193,11 +196,13 @@ class CacheStore:
         *,
         duration: float | None = None,
         language: str | None = None,
+        model: str | None = None,
     ) -> dict | None:
         payload = {
             "video_id": video_id,
             "language": language,
             "duration": duration,
+            "model": model,
             "cues": cues,
         }
         return self._try_write(self.transcript_path(video_id), payload)
@@ -215,9 +220,13 @@ class CacheStore:
         *,
         offset: float | None = None,
         chunk_dur: float | None = None,
+        model: str | None = None,
     ) -> dict | None:
         data = self._read_json(self.chunk_path(video_id, chunk_seconds, index))
         if not isinstance(data, dict) or not isinstance(data.get("result"), dict):
+            return None
+        saved_model = str(data.get("model") or "")
+        if model and saved_model and saved_model != model:
             return None
         try:
             saved_offset = float(data.get("offset", 0.0))
@@ -239,6 +248,7 @@ class CacheStore:
         *,
         offset: float,
         chunk_dur: float,
+        model: str | None = None,
     ) -> dict | None:
         payload = {
             "video_id": video_id,
@@ -246,6 +256,7 @@ class CacheStore:
             "index": int(index),
             "offset": float(offset),
             "chunk_dur": float(chunk_dur),
+            "model": model,
             "result": result,
         }
         return self._try_write(self.chunk_path(video_id, chunk_seconds, index), payload)

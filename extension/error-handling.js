@@ -470,7 +470,7 @@
     const translateModel = typeof data.translate_model === "string" ? data.translate_model.trim() : "";
     const sttModel = typeof data.stt_model === "string" ? data.stt_model.trim() : "";
     const hasModels = Boolean(translateModel && sttModel);
-    const ready = data.ready === true || (hasApiKey && hasModels);
+    const ready = typeof data.ready === "boolean" ? data.ready : Boolean(hasApiKey && hasModels);
     return {
       state: ready ? "ready" : "setup",
       ready,

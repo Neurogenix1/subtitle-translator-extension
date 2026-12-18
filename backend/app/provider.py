@@ -8,15 +8,23 @@ from typing import Any
 
 import httpx
 
-from .config import Settings
+from .config import Settings, is_local_endpoint
 from .errors import message as catalog_message
 from .retry import parse_retry_after
 from .security import redact_text
 
 logger = logging.getLogger("ytst.provider")
 
-_MISSING_KEY = "GAPGPT_API_KEY is missing from backend/.env. Add it and restart the backend."
-_MISSING_MODEL = "{name} is not set in backend/.env. Run `uv run python scripts/feasibility.py` and restart the backend."
+_MISSING_KEY = (
+    "No API key is configured for {role}. Set TRANSLATE_API_KEY / STT_API_KEY "
+    "(or the shared GAPGPT_API_KEY) in backend/.env and restart the backend. "
+    "A loopback endpoint such as Ollama, LM Studio or llama.cpp server does not need a key."
+)
+_MISSING_MODEL = (
+    "{name} is not set in backend/.env. Set a model name for your OpenAI-compatible endpoint, "
+    "or set WHISPER_MODEL for local speech-to-text. Run `uv run python scripts/check_model.py` "
+    "to verify the setup without downloading anything."
+)
 _MODEL_ERROR_RE = re.compile(
     r"(model[^.\n]{0,80}(not found|does not exist|doesn't exist|not exist|unknown|invalid|unsupported|not available))"
     r"|((invalid|unknown|unsupported|no such)\s+model)",
@@ -109,11 +117,15 @@ def _map_http_error(resp: httpx.Response, model_setting: str = "TRANSLATE_MODEL"
         return ProviderError(
             status if status in (400, 404) else 400,
             "model_not_found",
-            f"{model_setting} is missing or was rejected by GapGPT. Set a valid {model_setting} in backend/.env and restart the backend.",
+            (
+                f"{model_setting} is missing or was rejected by the AI provider. "
+                f"Set a valid {model_setting} in backend/.env, restart the backend, and run "
+                "`uv run python scripts/check_model.py`."
+            ),
             upstream_status=status,
         )
     suffix = f": {detail}" if detail else ""
-    return ProviderError(502, "provider_error", f"GapGPT error (HTTP {status}){suffix}"[:320], upstream_status=status)
+    return ProviderError(502, "provider_error", f"AI provider error (HTTP {status}){suffix}"[:320], upstream_status=status)
 
 
 class ProviderClient:
@@ -137,16 +149,31 @@ class ProviderClient:
     async def aclose(self) -> None:
         await self._client.aclose()
 
-    def _headers(self) -> dict[str, str]:
-        if not self.settings.api_key:
-            raise ProviderError(503, "not_configured", _MISSING_KEY)
-        return {"Authorization": f"Bearer {self.settings.api_key}"}
+    def _endpoint(self, role: str) -> str:
+        return self.settings.stt_endpoint if role == "stt" else self.settings.translate_endpoint
 
-    async def _post(self, path: str, *, model_setting: str = "TRANSLATE_MODEL", **kwargs: Any) -> httpx.Response:
-        headers = self._headers()
-        url = self.settings.base_url.rstrip("/") + path
+    def _key(self, role: str) -> str:
+        return self.settings.stt_key if role == "stt" else self.settings.translate_key
+
+    def _headers(self, role: str = "translate") -> dict[str, str]:
+        key = self._key(role)
+        if key:
+            return {"Authorization": f"Bearer {key}"}
+        # Ollama, LM Studio and llama.cpp server accept requests without a key.
+        if is_local_endpoint(self._endpoint(role)):
+            return {}
+        setting = "STT_API_KEY" if role == "stt" else "TRANSLATE_API_KEY"
+        raise ProviderError(
+            503,
+            "not_configured",
+            _MISSING_KEY.format(role=setting),
+        )
+
+    async def _request(self, method: str, path: str, *, role: str, model_setting: str, **kwargs: Any) -> httpx.Response:
+        headers = self._headers(role)
+        url = self._endpoint(role).rstrip("/") + path
         try:
-            resp = await self._client.post(url, headers=headers, **kwargs)
+            resp = await self._client.request(method, url, headers=headers, **kwargs)
         except httpx.TimeoutException:
             raise ProviderError(504, "request_timeout", catalog_message("request_timeout", "en")) from None
         except httpx.HTTPError:
@@ -154,6 +181,34 @@ class ProviderClient:
         if resp.status_code >= 400:
             raise _map_http_error(resp, model_setting)
         return resp
+
+    async def _post(self, path: str, *, role: str = "translate", model_setting: str = "TRANSLATE_MODEL", **kwargs: Any) -> httpx.Response:
+        return await self._request("POST", path, role=role, model_setting=model_setting, **kwargs)
+
+    async def _get(self, path: str, *, role: str = "translate", model_setting: str = "TRANSLATE_MODEL") -> httpx.Response:
+        return await self._request("GET", path, role=role, model_setting=model_setting)
+
+    async def list_models(self, role: str = "translate") -> list[str]:
+        """Return model ids from an OpenAI-compatible /models endpoint."""
+        setting = "STT_MODEL" if role == "stt" else "TRANSLATE_MODEL"
+        resp = await self._get("/models", role=role, model_setting=setting)
+        try:
+            data = resp.json()
+        except ValueError:
+            raise ProviderError(502, "provider_bad_response", catalog_message("provider_bad_response", "en")) from None
+        items: Any = data
+        if isinstance(data, dict):
+            items = data.get("data") or data.get("models") or []
+        ids: list[str] = []
+        if isinstance(items, list):
+            for item in items:
+                if isinstance(item, str):
+                    ids.append(item)
+                elif isinstance(item, dict):
+                    value = item.get("id") or item.get("name") or item.get("model")
+                    if value:
+                        ids.append(str(value))
+        return sorted(dict.fromkeys(ids))
 
     async def chat(self, messages: list[dict[str, str]], *, max_tokens: int) -> str:
         if not self.settings.translate_model:
@@ -168,7 +223,7 @@ class ProviderClient:
             "temperature": 0.2,
             "max_tokens": max_tokens,
         }
-        resp = await self._post("/chat/completions", model_setting="TRANSLATE_MODEL", json=payload)
+        resp = await self._post("/chat/completions", role="translate", model_setting="TRANSLATE_MODEL", json=payload)
         try:
             data = resp.json()
             content = data["choices"][0]["message"]["content"]
@@ -182,7 +237,7 @@ class ProviderClient:
 
     async def transcribe(self, filename: str, data: bytes, mime: str = "audio/mpeg") -> dict:
         if not self.settings.stt_model:
-            raise ProviderError(503, "model_not_found", _MISSING_MODEL.format(name="STT_MODEL"))
+            raise ProviderError(503, "model_not_found", _MISSING_MODEL.format(name="STT_MODEL or WHISPER_MODEL"))
         files = {"file": (filename, data, mime)}
         for attempt in range(2):
             form = {
@@ -192,6 +247,7 @@ class ProviderClient:
             try:
                 resp = await self._post(
                     "/audio/transcriptions",
+                    role="stt",
                     model_setting="STT_MODEL",
                     data=form,
                     files=files,

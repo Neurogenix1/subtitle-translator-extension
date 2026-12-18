@@ -47,7 +47,8 @@ async def run_generation_job(settings: Settings, store: CacheStore, job: dict) -
 
     try:
         update(status="downloading", stage="preparing", progress=1, message="Preparing subtitle generation...")
-        transcript = store.load_transcript(video_id)
+        stt_model_key = settings.whisper_model or settings.stt_model
+        transcript = store.load_transcript(video_id, model=stt_model_key)
 
         async with ProviderClient(settings) as client:
             if transcript is None:
@@ -59,6 +60,14 @@ async def run_generation_job(settings: Settings, store: CacheStore, job: dict) -
                         stage="downloading",
                         progress=_clamp(3 + 29 * fraction),
                         message=f"Downloading audio from YouTube... {int(fraction * 100)}%",
+                    )
+
+                def on_model_status(message: str) -> None:
+                    update(
+                        status="downloading",
+                        stage="model",
+                        progress=max(int(job.get("progress") or 0), 34),
+                        message=message,
                     )
 
                 def on_chunks(count: int) -> None:
@@ -93,6 +102,7 @@ async def run_generation_job(settings: Settings, store: CacheStore, job: dict) -
                         on_download=on_download,
                         on_chunks=on_chunks,
                         on_transcribe=on_transcribe,
+                        on_status=on_model_status,
                         confirm_long=True,
                     )
                 else:
@@ -103,6 +113,7 @@ async def run_generation_job(settings: Settings, store: CacheStore, job: dict) -
                         on_download=on_download,
                         on_chunks=on_chunks,
                         on_transcribe=on_transcribe,
+                        on_status=on_model_status,
                     )
                 for warning in (meta or {}).get("warnings") or []:
                     add_warning(warning)
@@ -112,6 +123,7 @@ async def run_generation_job(settings: Settings, store: CacheStore, job: dict) -
                         transcript,
                         duration=meta.get("duration"),
                         language=meta.get("language"),
+                        model=stt_model_key,
                     )
                 )
             else:
